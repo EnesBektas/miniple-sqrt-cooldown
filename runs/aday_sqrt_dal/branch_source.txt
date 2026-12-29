@@ -1,0 +1,2 @@
+branched from runs/aday_sqrt/stage1_end.pt (optimizer step 12817)
+6515348cf19547a3278c074a846764b6bec21d0015045da82e786fdcb3a796cf  runs/aday_sqrt/stage1_end.pt

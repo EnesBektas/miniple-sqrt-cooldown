@@ -1,0 +1,11 @@
+ M model.py
+ M scripts/train.sh
+ M train.py
+?? eval_kit/
+?? eval_results/
+?? eval_run.log
+?? install.log
+?? scripts/per_sequence_loss.py
+?? tests/test_cooldown_shape.py
+?? tests/test_local_window.py
+?? tests/test_mlp_type.py

@@ -1,0 +1,2 @@
+branched from runs/tohum1338_256/stage1_end.pt (optimizer step 12817)
+eee8b4f194a5023b4b1ec7fd02aaae02a125990417f11132cace4257ce4e4968  runs/tohum1338_256/stage1_end.pt

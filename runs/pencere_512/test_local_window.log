@@ -1,0 +1,9 @@
+test_default_window_is_the_starter_value (test_local_window.LocalWindowTest.test_default_window_is_the_starter_value) ... ok
+test_parameter_count_does_not_depend_on_the_window (test_local_window.LocalWindowTest.test_parameter_count_does_not_depend_on_the_window) ... ok
+test_sdpa_mask_is_the_hand_written_band (test_local_window.LocalWindowTest.test_sdpa_mask_is_the_hand_written_band) ... ok
+test_tokens_outside_the_window_do_not_reach_a_local_layer (test_local_window.LocalWindowTest.test_tokens_outside_the_window_do_not_reach_a_local_layer) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 4.217s
+
+OK

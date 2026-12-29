@@ -24,6 +24,13 @@ except Exception:
     _LIGER_AVAILABLE = False
 
 
+# Feed-forward variants. relu2 is the starter MLP and stays the default.
+#   relu2  : fc2(relu(fc1 x)^2)                       2 matrices, d_ff 3072
+#   swiglu : fc2(silu(fc_gate x) * fc1 x)             3 matrices, d_ff 2048 matches parameters
+#   silu   : fc2(silu(fc1 x))  (ungated ablation)     2 matrices, d_ff 3072
+MLP_TYPES = ("relu2", "swiglu", "silu")
+
+
 @dataclass
 class MiniPLEConfig:
     """Configuration for the 146.5M MiniPLE model with learned attention sinks."""
@@ -35,6 +42,7 @@ class MiniPLEConfig:
     n_layers: int = 18
     d_model: int = 640
     d_ff: int = 3_072
+    mlp_type: str = "relu2"
 
     n_heads: int = 8
     n_kv_heads: int = 2
@@ -98,6 +106,8 @@ class MiniPLEConfig:
             raise ValueError("attn_backend must be one of: auto, flash, sdpa")
         if self.loss_backend not in {"auto", "torch", "liger", "chunked"}:
             raise ValueError("loss_backend must be one of: auto, torch, liger, chunked")
+        if self.mlp_type not in MLP_TYPES:
+            raise ValueError(f"mlp_type must be one of: {', '.join(MLP_TYPES)}")
 
 
 class RotaryEmbedding(nn.Module):
@@ -223,15 +233,30 @@ class GQAAttention(nn.Module):
 
 
 class ReLU2MLP(nn.Module):
+    """Feed-forward block; cfg.mlp_type selects the variant (see MLP_TYPES).
+
+    The relu2 path, parameter names and initialisation order are those of the starter.
+    swiglu adds one gate matrix, `fc_gate`, registered after the starter's layers.
+    """
+
     def __init__(self, cfg: MiniPLEConfig):
         super().__init__()
+        self.mlp_type = cfg.mlp_type
         self.norm = nn.RMSNorm(cfg.d_model, eps=cfg.rms_eps)
         self.fc1 = nn.Linear(cfg.d_model, cfg.d_ff, bias=False)
         self.fc2 = nn.Linear(cfg.d_ff, cfg.d_model, bias=False)
+        if self.mlp_type == "swiglu":
+            self.fc_gate = nn.Linear(cfg.d_model, cfg.d_ff, bias=False)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        h = self.fc1(self.norm(x))
-        h = F.relu(h).square()
+        x = self.norm(x)
+        h = self.fc1(x)
+        if self.mlp_type == "swiglu":
+            h = F.silu(self.fc_gate(x)) * h
+        elif self.mlp_type == "silu":
+            h = F.silu(h)
+        else:
+            h = F.relu(h).square()
         return self.fc2(h)
 
 

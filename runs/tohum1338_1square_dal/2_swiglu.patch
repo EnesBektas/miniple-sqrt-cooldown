@@ -1,0 +1,271 @@
+diff --git a/model.py b/model.py
+index d736a81..7d2ede0 100644
+--- a/model.py
++++ b/model.py
+@@ -24,6 +24,13 @@ except Exception:
+     _LIGER_AVAILABLE = False
+ 
+ 
++# Feed-forward variants. relu2 is the starter MLP and stays the default.
++#   relu2  : fc2(relu(fc1 x)^2)                       2 matrices, d_ff 3072
++#   swiglu : fc2(silu(fc_gate x) * fc1 x)             3 matrices, d_ff 2048 matches parameters
++#   silu   : fc2(silu(fc1 x))  (ungated ablation)     2 matrices, d_ff 3072
++MLP_TYPES = ("relu2", "swiglu", "silu")
++
++
+ @dataclass
+ class MiniPLEConfig:
+     """Configuration for the 146.5M MiniPLE model with learned attention sinks."""
+@@ -35,6 +42,7 @@ class MiniPLEConfig:
+     n_layers: int = 18
+     d_model: int = 640
+     d_ff: int = 3_072
++    mlp_type: str = "relu2"
+ 
+     n_heads: int = 8
+     n_kv_heads: int = 2
+@@ -98,6 +106,8 @@ class MiniPLEConfig:
+             raise ValueError("attn_backend must be one of: auto, flash, sdpa")
+         if self.loss_backend not in {"auto", "torch", "liger", "chunked"}:
+             raise ValueError("loss_backend must be one of: auto, torch, liger, chunked")
++        if self.mlp_type not in MLP_TYPES:
++            raise ValueError(f"mlp_type must be one of: {', '.join(MLP_TYPES)}")
+ 
+ 
+ class RotaryEmbedding(nn.Module):
+@@ -223,15 +233,30 @@ class GQAAttention(nn.Module):
+ 
+ 
+ class ReLU2MLP(nn.Module):
++    """Feed-forward block; cfg.mlp_type selects the variant (see MLP_TYPES).
++
++    The relu2 path, parameter names and initialisation order are those of the starter.
++    swiglu adds one gate matrix, `fc_gate`, registered after the starter's layers.
++    """
++
+     def __init__(self, cfg: MiniPLEConfig):
+         super().__init__()
++        self.mlp_type = cfg.mlp_type
+         self.norm = nn.RMSNorm(cfg.d_model, eps=cfg.rms_eps)
+         self.fc1 = nn.Linear(cfg.d_model, cfg.d_ff, bias=False)
+         self.fc2 = nn.Linear(cfg.d_ff, cfg.d_model, bias=False)
++        if self.mlp_type == "swiglu":
++            self.fc_gate = nn.Linear(cfg.d_model, cfg.d_ff, bias=False)
+ 
+     def forward(self, x: torch.Tensor) -> torch.Tensor:
+-        h = self.fc1(self.norm(x))
+-        h = F.relu(h).square()
++        x = self.norm(x)
++        h = self.fc1(x)
++        if self.mlp_type == "swiglu":
++            h = F.silu(self.fc_gate(x)) * h
++        elif self.mlp_type == "silu":
++            h = F.silu(h)
++        else:
++            h = F.relu(h).square()
+         return self.fc2(h)
+ 
+ 
+diff --git a/scripts/train.sh b/scripts/train.sh
+index 53b28af..715813b 100644
+--- a/scripts/train.sh
++++ b/scripts/train.sh
+@@ -11,6 +11,7 @@ decay_tokens="${DECAY_TOKENS:-900000000}"
+ mix_start_tokens="${MIX_START_TOKENS:-1500000000}"
+ warmup_tokens="${WARMUP_TOKENS:-10000000}"
+ cooldown_shape="${COOLDOWN_SHAPE:-linear}"
++mlp_type="${MLP_TYPE:-relu2}"
+ export OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"
+ export TORCHINDUCTOR_COMPILE_THREADS="${TORCHINDUCTOR_COMPILE_THREADS:-4}"
+ export PYTHONUNBUFFERED=1
+@@ -65,7 +66,7 @@ printf '%s\n' training >"$out_dir/status"
+   --mix-start-tokens "$mix_start_tokens" \
+   --micro-batch 20 --grad-accum 4 --seq-len 2048 \
+   --lr 6e-4 --muon-lr 8e-4 --warmup-tokens "$warmup_tokens" \
+-  --cooldown-shape "$cooldown_shape" \
++  --cooldown-shape "$cooldown_shape" --mlp-type "$mlp_type" \
+   --attn flash --loss-backend liger --dtype bf16 \
+   --sampled-softmax pr360 --full-softmax-at-decay \
+   --compile --compile-mode max-autotune-no-cudagraphs \
+diff --git a/tests/test_mlp_type.py b/tests/test_mlp_type.py
+new file mode 100644
+index 0000000..50c9eb6
+--- /dev/null
++++ b/tests/test_mlp_type.py
+@@ -0,0 +1,109 @@
++"""CPU checks for the --mlp-type option (relu2 starter MLP, swiglu, silu ablation).
++
++Hand-computed reference values (x = [1, 1] has RMS 1, so RMSNorm leaves it ~unchanged):
++  sigmoid(1) = e / (1 + e) = 0.731059, sigmoid(2) = 0.880797
++  relu2  : fc1 x = [1, -1] -> relu^2 -> [1, 0]
++  silu   : silu([1, -1]) = [0.731059, -0.268941]
++  swiglu : gate = [2, 1] -> silu = [1.761594, 0.731059]; times fc1 x = [1, -1]
++           -> [1.761594, -0.731059]
++"""
++from dataclasses import asdict
++from pathlib import Path
++import sys
++import unittest
++
++import torch
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT))
++from model import MLP_TYPES, MiniPLE, MiniPLEConfig, ReLU2MLP  # noqa: E402
++from muon import MuonAdamW  # noqa: E402
++from train import resolve_d_ff  # noqa: E402
++
++REFERENCE_PARAMETERS = 146_496_016  # starter model, docs/BASELINE.md
++
++
++def tiny_cfg(**overrides):
++    values = dict(
++        vocab_size=32, max_seq_len=8, n_layers=2, d_model=8, d_ff=16,
++        n_heads=2, n_kv_heads=1, head_dim=4, local_window=4,
++        attention_pattern="GL", ple_dim=4, attn_backend="sdpa", loss_backend="chunked",
++    )
++    values.update(overrides)
++    return MiniPLEConfig(**values)
++
++
++class MLPTypeTest(unittest.TestCase):
++    def test_full_size_parameter_counts_match_the_starter(self):
++        for mlp_type in MLP_TYPES:
++            cfg = MiniPLEConfig(mlp_type=mlp_type, d_ff=resolve_d_ff(mlp_type, None))
++            self.assertEqual(MiniPLE(cfg).num_parameters(), REFERENCE_PARAMETERS, mlp_type)
++
++    def test_width_rule(self):
++        self.assertEqual(resolve_d_ff("relu2", None), 3_072)
++        self.assertEqual(resolve_d_ff("silu", None), 3_072)
++        self.assertEqual(resolve_d_ff("swiglu", None), 2_048)
++        self.assertEqual(resolve_d_ff("swiglu", 1_024), 1_024)
++
++    def test_default_keeps_the_starter_parameters_and_initialisation(self):
++        torch.manual_seed(0)
++        default = MiniPLE(tiny_cfg())
++        torch.manual_seed(0)
++        explicit = MiniPLE(tiny_cfg(mlp_type="relu2"))
++        mlp_keys = sorted(k for k in default.state_dict() if ".mlp." in k)
++        expected = sorted(f"blocks.{i}.mlp.{name}.weight"
++                          for i in range(2) for name in ("norm", "fc1", "fc2"))
++        self.assertEqual(mlp_keys, expected)
++        for (name, a), (_, b) in zip(default.state_dict().items(), explicit.state_dict().items()):
++            self.assertTrue(torch.equal(a, b), name)
++
++    def test_hand_computed_outputs(self):
++        expected = {
++            "relu2": [1.0, 0.0],
++            "silu": [0.731059, -0.268941],
++            "swiglu": [1.761594, -0.731059],
++        }
++        for mlp_type, values in expected.items():
++            mlp = ReLU2MLP(MiniPLEConfig(d_model=2, d_ff=2, mlp_type=mlp_type))
++            with torch.no_grad():
++                mlp.norm.weight.fill_(1.0)
++                mlp.fc1.weight.copy_(torch.tensor([[1.0, 0.0], [0.0, -1.0]]))
++                mlp.fc2.weight.copy_(torch.eye(2))
++                if mlp_type == "swiglu":
++                    mlp.fc_gate.weight.copy_(torch.tensor([[2.0, 0.0], [0.0, 1.0]]))
++                out = mlp(torch.tensor([[1.0, 1.0]]))[0].tolist()
++            for got, want in zip(out, values):
++                self.assertAlmostEqual(got, want, places=4, msg=mlp_type)
++
++    def test_swiglu_gate_is_a_muon_matrix(self):
++        model = MiniPLE(tiny_cfg(mlp_type="swiglu"))
++        optimizer = MuonAdamW(model, lr=6e-4, muon_lr=8e-4, weight_decay=0.1, betas=(0.9, 0.95))
++        muon_names = optimizer.param_groups[0]["param_names"]
++        gates = [name for name in muon_names if name.endswith(".mlp.fc_gate.weight")]
++        self.assertEqual(len(gates), 2)
++
++    def test_forward_and_backward_for_every_type(self):
++        for mlp_type in MLP_TYPES:
++            torch.manual_seed(0)
++            model = MiniPLE(tiny_cfg(mlp_type=mlp_type))
++            x = torch.randint(0, 32, (2, 8))
++            y = torch.randint(0, 32, (2, 8))
++            loss = model(x, y)
++            self.assertTrue(torch.isfinite(loss), mlp_type)
++            loss.backward()
++            for name, p in model.named_parameters():
++                if ".mlp." in name:
++                    self.assertIsNotNone(p.grad, f"{mlp_type}: {name}")
++
++    def test_old_checkpoint_config_loads_as_relu2(self):
++        old = asdict(MiniPLEConfig())
++        old.pop("mlp_type")
++        self.assertEqual(MiniPLEConfig.from_checkpoint(old).mlp_type, "relu2")
++
++    def test_unknown_mlp_type_is_rejected(self):
++        with self.assertRaises(ValueError):
++            MiniPLEConfig(mlp_type="gelu").validate()
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/train.py b/train.py
+index 625b5c2..22420ce 100644
+--- a/train.py
++++ b/train.py
+@@ -16,7 +16,7 @@ import numpy as np
+ import torch
+ import torch.nn as nn
+ 
+-from model import MiniPLE, MiniPLEConfig
++from model import MLP_TYPES, MiniPLE, MiniPLEConfig
+ from muon import MuonAdamW
+ from sampled_softmax import CandidateBuilder, pr360_candidate_count, schedule_transitions
+ from data_progress import read_progress, wait_for_tokens
+@@ -149,6 +149,14 @@ class DecayMixtureLoader:
+ COOLDOWN_SHAPES = ("linear", "1-sqrt", "square", "1-square")
+ 
+ 
++def resolve_d_ff(mlp_type: str, d_ff: int | None) -> int:
++    """FFN width. By default SwiGLU uses 2048 so its three 640x2048 matrices hold exactly
++    as many parameters as the starter's two 640x3072 matrices."""
++    if d_ff is not None:
++        return d_ff
++    return 2_048 if mlp_type == "swiglu" else 3_072
++
++
+ def parse_args():
+     p = argparse.ArgumentParser(
+         description="Train MiniPLE PLE64 (146.5M with learned sinks) with Ultra-FineWeb L2 -> L3 decay curriculum"
+@@ -162,6 +170,10 @@ def parse_args():
+     p.add_argument("--decay-tokens", type=int, default=900_000_000)
+     p.add_argument("--cooldown-shape", choices=COOLDOWN_SHAPES, default="linear",
+                    help="Shape of the final LR cooldown; 'linear' reproduces the starter schedule exactly")
++    p.add_argument("--mlp-type", choices=MLP_TYPES, default="relu2",
++                   help="Feed-forward variant; 'relu2' is the starter MLP")
++    p.add_argument("--d-ff", type=int, default=None,
++                   help="FFN width (default: 3072, or 2048 for swiglu to match parameters)")
+     p.add_argument("--mix-start-tokens", type=int, default=1_500_000_000,
+                    help="Switch from L2-only to the 75/12.5/12.5 mixture after this many tokens")
+     p.add_argument("--micro-batch", type=int, default=20)
+@@ -528,8 +540,18 @@ def main():
+         cfg = MiniPLEConfig.from_checkpoint(ckpt["model_config"])
+         if cfg.vocab_size != vocab_size or cfg.max_seq_len != args.seq_len:
+             raise ValueError("Resume vocabulary/context mismatch; keep data and --seq-len unchanged")
++        if cfg.mlp_type != args.mlp_type or (args.d_ff is not None and cfg.d_ff != args.d_ff):
++            raise ValueError(
++                f"Resume MLP mismatch: checkpoint uses mlp_type={cfg.mlp_type}, d_ff={cfg.d_ff}; "
++                "launch with the same --mlp-type/--d-ff (MLP_TYPE in scripts/train.sh)"
++            )
+     else:
+-        cfg = MiniPLEConfig(vocab_size=vocab_size, max_seq_len=args.seq_len)
++        cfg = MiniPLEConfig(
++            vocab_size=vocab_size,
++            max_seq_len=args.seq_len,
++            mlp_type=args.mlp_type,
++            d_ff=resolve_d_ff(args.mlp_type, args.d_ff),
++        )
+     cfg.attn_backend = args.attn
+     cfg.loss_backend = args.loss_backend
+     cfg.gradient_checkpointing = args.grad_checkpointing
+@@ -540,6 +562,7 @@ def main():
+         f"trainable parameters: {raw_model.num_parameters():,} "
+         f"({raw_model.num_parameters()/1e6:.3f}M)"
+     )
++    print(f"mlp: {cfg.mlp_type} (d_ff={cfg.d_ff})")
+     print(f"position encoding: local=RoPE; global={'NoPE' if cfg.global_nope else 'RoPE'}")
+     print(f"attention layout: {cfg.attention_pattern}")
+     print(f"attention windows: local={cfg.local_window}; global/context={cfg.max_seq_len}")

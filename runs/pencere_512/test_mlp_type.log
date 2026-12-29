@@ -1,0 +1,13 @@
+test_default_keeps_the_starter_parameters_and_initialisation (test_mlp_type.MLPTypeTest.test_default_keeps_the_starter_parameters_and_initialisation) ... ok
+test_forward_and_backward_for_every_type (test_mlp_type.MLPTypeTest.test_forward_and_backward_for_every_type) ... ok
+test_full_size_parameter_counts_match_the_starter (test_mlp_type.MLPTypeTest.test_full_size_parameter_counts_match_the_starter) ... ok
+test_hand_computed_outputs (test_mlp_type.MLPTypeTest.test_hand_computed_outputs) ... ok
+test_old_checkpoint_config_loads_as_relu2 (test_mlp_type.MLPTypeTest.test_old_checkpoint_config_loads_as_relu2) ... ok
+test_swiglu_gate_is_a_muon_matrix (test_mlp_type.MLPTypeTest.test_swiglu_gate_is_a_muon_matrix) ... ok
+test_unknown_mlp_type_is_rejected (test_mlp_type.MLPTypeTest.test_unknown_mlp_type_is_rejected) ... ok
+test_width_rule (test_mlp_type.MLPTypeTest.test_width_rule) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 4.501s
+
+OK

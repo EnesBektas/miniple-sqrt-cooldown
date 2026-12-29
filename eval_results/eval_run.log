@@ -1,0 +1,34 @@
+=== kontrol_linear  start 11:42:05 UTC
+    per-sequence CE: exit code 0 (0 = all checks passed)
+    benchmarks:      exit code 0 (0 = ok)
+=== kontrol_linear  end   11:45:59 UTC
+=== aday_sqrt_dal  start 11:45:59 UTC
+    per-sequence CE: exit code 0 (0 = all checks passed)
+    benchmarks:      exit code 0 (0 = ok)
+=== aday_sqrt_dal  end   11:49:51 UTC
+=== tohum1338_256  start 11:49:51 UTC
+    per-sequence CE: exit code 0 (0 = all checks passed)
+    benchmarks:      exit code 0 (0 = ok)
+=== tohum1338_256  end   11:53:45 UTC
+=== tohum1338_sqrt_dal  start 11:53:45 UTC
+    per-sequence CE: exit code 0 (0 = all checks passed)
+    benchmarks:      exit code 0 (0 = ok)
+=== tohum1338_sqrt_dal  end   11:57:51 UTC
+=== aday_sqrt  start 11:57:51 UTC
+    per-sequence CE: exit code 0 (0 = all checks passed)
+    benchmarks:      exit code 0 (0 = ok)
+=== aday_sqrt  end   12:01:47 UTC
+=== ablation_square  start 12:01:47 UTC
+    per-sequence CE: exit code 0 (0 = all checks passed)
+    benchmarks:      exit code 0 (0 = ok)
+=== ablation_square  end   12:05:55 UTC
+=== ablation_1square  start 12:05:55 UTC
+    per-sequence CE: exit code 0 (0 = all checks passed)
+    benchmarks:      exit code 0 (0 = ok)
+=== ablation_1square  end   12:09:46 UTC
+=== tohum1338_1square_dal  start 12:09:46 UTC
+    per-sequence CE: exit code 0 (0 = all checks passed)
+    benchmarks:      exit code 0 (0 = ok)
+=== tohum1338_1square_dal  end   12:13:41 UTC
+-rw-rw-r-- 1 root root 144K Dec 15 12:13 eval_results.tar.gz
+HEPSI BITTI

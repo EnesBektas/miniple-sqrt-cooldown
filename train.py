@@ -16,7 +16,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from model import MiniPLE, MiniPLEConfig
+from model import MLP_TYPES, MiniPLE, MiniPLEConfig
 from muon import MuonAdamW
 from sampled_softmax import CandidateBuilder, pr360_candidate_count, schedule_transitions
 from data_progress import read_progress, wait_for_tokens
@@ -141,6 +141,22 @@ class DecayMixtureLoader:
                 self.loaders[name].load_state_dict(loader_state)
 
 
+# Cooldown shapes for the final LR decay; x = completed fraction of the cooldown (0 -> 1).
+#   linear   : 1 - x        (starter default, unchanged)
+#   1-sqrt   : 1 - sqrt(x)  (drops fast early, then slowly)
+#   square   : (1 - x)^2    (drops fast early, then slowly; same mean LR as 1-sqrt)
+#   1-square : 1 - x^2      (stays high, then drops fast at the end)
+COOLDOWN_SHAPES = ("linear", "1-sqrt", "square", "1-square")
+
+
+def resolve_d_ff(mlp_type: str, d_ff: int | None) -> int:
+    """FFN width. By default SwiGLU uses 2048 so its three 640x2048 matrices hold exactly
+    as many parameters as the starter's two 640x3072 matrices."""
+    if d_ff is not None:
+        return d_ff
+    return 2_048 if mlp_type == "swiglu" else 3_072
+
+
 def parse_args():
     p = argparse.ArgumentParser(
         description="Train MiniPLE PLE64 (146.5M with learned sinks) with Ultra-FineWeb L2 -> L3 decay curriculum"
@@ -152,6 +168,14 @@ def parse_args():
 
     p.add_argument("--stage1-tokens", type=int, default=2_100_000_000)
     p.add_argument("--decay-tokens", type=int, default=900_000_000)
+    p.add_argument("--cooldown-shape", choices=COOLDOWN_SHAPES, default="linear",
+                   help="Shape of the final LR cooldown; 'linear' reproduces the starter schedule exactly")
+    p.add_argument("--mlp-type", choices=MLP_TYPES, default="relu2",
+                   help="Feed-forward variant; 'relu2' is the starter MLP")
+    p.add_argument("--d-ff", type=int, default=None,
+                   help="FFN width (default: 3072, or 2048 for swiglu to match parameters)")
+    p.add_argument("--local-window", type=int, default=256,
+                   help="Tokens each local (RoPE) layer attends to, including itself; 256 is the starter")
     p.add_argument("--mix-start-tokens", type=int, default=1_500_000_000,
                    help="Switch from L2-only to the 75/12.5/12.5 mixture after this many tokens")
     p.add_argument("--micro-batch", type=int, default=20)
@@ -272,8 +296,9 @@ def wsd_lr(
     stage1_steps: int,
     base_lr: float,
     warmup_steps: int,
+    shape: str = "linear",
 ) -> float:
-    """Warmup -> Stable -> linear Decay to zero."""
+    """Warmup -> Stable -> Decay to zero; `shape` selects the decay curve (see COOLDOWN_SHAPES)."""
     warmup_steps = max(1, int(warmup_steps))
 
     if step < warmup_steps:
@@ -288,7 +313,15 @@ def wsd_lr(
     if decay_steps == 1:
         return 0.0
     frac = min(1.0, decay_index / (decay_steps - 1))
-    return base_lr * (1.0 - frac)
+    if shape == "linear":
+        return base_lr * (1.0 - frac)
+    if shape == "1-sqrt":
+        return base_lr * (1.0 - math.sqrt(frac))
+    if shape == "square":
+        return base_lr * (1.0 - frac) ** 2
+    if shape == "1-square":
+        return base_lr * (1.0 - frac * frac)
+    raise ValueError(f"Unknown cooldown shape {shape!r}; expected one of {COOLDOWN_SHAPES}")
 
 
 def save_checkpoint(
@@ -509,8 +542,24 @@ def main():
         cfg = MiniPLEConfig.from_checkpoint(ckpt["model_config"])
         if cfg.vocab_size != vocab_size or cfg.max_seq_len != args.seq_len:
             raise ValueError("Resume vocabulary/context mismatch; keep data and --seq-len unchanged")
+        if cfg.mlp_type != args.mlp_type or (args.d_ff is not None and cfg.d_ff != args.d_ff):
+            raise ValueError(
+                f"Resume MLP mismatch: checkpoint uses mlp_type={cfg.mlp_type}, d_ff={cfg.d_ff}; "
+                "launch with the same --mlp-type/--d-ff (MLP_TYPE in scripts/train.sh)"
+            )
+        if cfg.local_window != args.local_window:
+            raise ValueError(
+                f"Resume window mismatch: checkpoint uses local_window={cfg.local_window}; "
+                "launch with the same --local-window (LOCAL_WINDOW in scripts/train.sh)"
+            )
     else:
-        cfg = MiniPLEConfig(vocab_size=vocab_size, max_seq_len=args.seq_len)
+        cfg = MiniPLEConfig(
+            vocab_size=vocab_size,
+            max_seq_len=args.seq_len,
+            mlp_type=args.mlp_type,
+            d_ff=resolve_d_ff(args.mlp_type, args.d_ff),
+            local_window=args.local_window,
+        )
     cfg.attn_backend = args.attn
     cfg.loss_backend = args.loss_backend
     cfg.gradient_checkpointing = args.grad_checkpointing
@@ -521,6 +570,7 @@ def main():
         f"trainable parameters: {raw_model.num_parameters():,} "
         f"({raw_model.num_parameters()/1e6:.3f}M)"
     )
+    print(f"mlp: {cfg.mlp_type} (d_ff={cfg.d_ff})")
     print(f"position encoding: local=RoPE; global={'NoPE' if cfg.global_nope else 'RoPE'}")
     print(f"attention layout: {cfg.attention_pattern}")
     print(f"attention windows: local={cfg.local_window}; global/context={cfg.max_seq_len}")
@@ -625,6 +675,7 @@ def main():
         "tokens_per_step": tokens_per_step,
         "stage1_steps": stage1_steps,
         "decay_steps": decay_steps,
+        "cooldown_shape": args.cooldown_shape,
         "mix_start_steps": mix_start_steps,
         "mix_start_scheduled_tokens": mix_start_scheduled_tokens,
         "total_steps": total_steps,
@@ -657,6 +708,7 @@ def main():
         f"requested {decay_tokens:,})"
     )
     print(f"total:   {total_steps:,} steps ({total_scheduled_tokens:,} predicted tokens)")
+    print(f"cooldown shape: {args.cooldown_shape}")
     print(
         f"warmup:  {warmup_steps:,} steps ({warmup_scheduled_tokens:,} predicted tokens; "
         f"requested {args.warmup_tokens:,}) -> peak LR {args.lr:.2e}"
@@ -795,6 +847,7 @@ def main():
             stage1_steps,
             1.0,
             warmup_steps,
+            shape=args.cooldown_shape,
         )
         lr = args.lr * lr_factor
         for group in optimizer.param_groups:

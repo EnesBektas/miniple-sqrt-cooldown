@@ -1,0 +1,345 @@
+touch ~/.no_auto_tmux
+exit
+nvidia-smi
+python3.12 --version
+tmux new-session -d -s kurulum "cd /workspace && apt-get update && apt-get install -y git python3-venv && git clone https://github.com/spindro/miniple-challenge.git && cd miniple-challenge && bash scripts/install.sh && .venv/bin/python scripts/download_data.py && (cd data/ultrafineweb_3b && sha256sum --check ../../baselines/3b/data.sha256) && bash scripts/debug.sh; bash"
+tmux attach -t kurulum
+scp -P PORT ~/Downloads/cooldown_shape.patch root@IP:/workspace/miniple-challenge/
+tmux attach -t kurulum
+cd /workspace/miniple-challenge
+git apply --check cooldown_shape.patch && git apply cooldown_shape.patch
+git status --short
+.venv/bin/python -m unittest discover -s tests -p "test_cooldown_shape.py" -v
+mkdir -p runs/aday_sqrt
+cp cooldown_shape.patch runs/aday_sqrt/change.patch
+git rev-parse HEAD > runs/aday_sqrt/git_commit.txt
+nvidia-smi > runs/aday_sqrt/nvidia-smi.txt
+.venv/bin/python -m pip freeze > runs/aday_sqrt/environment.txt
+tmux new-session -d -s aday "cd /workspace/miniple-challenge && COOLDOWN_SHAPE=1-sqrt GPU_ID=0 OUT_DIR=runs/aday_sqrt bash scripts/train.sh; bash"
+tail -f runs/aday_sqrt/train.log
+cd /workspace/miniple-challenge
+grep -n "cooldown shape" runs/aday_sqrt/train.log
+grep -o '"cooldown_shape": "[^"]*"' runs/aday_sqrt/metrics.jsonl | head -1
+tail -f runs/aday_sqrt/train.loh
+tail -f runs/aday_sqrt/train.log
+cd /workspace/miniple-challenge
+.venv/bin/python -m unittest discover -s tests -p "test_cooldown_shape.py" -v 2>&1 | tee runs/aday_sqrt/test_cooldown_shape.log
+cd /workspace/miniple-challenge
+source .venv/bin/activate
+cat runs/aday_sqrt/status
+grep "12830/18310" runs/aday_sqrt/train.log
+CUDA_VISIBLE_DEVICES=0 python scripts/evaluate_loss.py   --checkpoint runs/aday_sqrt/final_l3_mix.pt   --data-dir baselines/validation --batch-size 20   --out runs/aday_sqrt/validation.json
+python loss_plots.py runs/aday_sqrt
+sha256sum runs/aday_sqrt/final_l3_mix.pt > runs/aday_sqrt/final_l3_mix.sha256
+tar czf aday_sqrt_loglar.tar.gz --exclude='*.pt' -C runs aday_sqrt
+cd /workspace/miniple-challenge
+sha256sum runs/aday_sqrt/stage1_end.pt
+for d in kontrol_linear ablation_1square; do   mkdir -p runs/$d;   cp cooldown_shape.patch runs/$d/change.patch;   git rev-parse HEAD > runs/$d/git_commit.txt;   echo "branched from runs/aday_sqrt/stage1_end.pt (optimizer step 12817)" > runs/$d/branch_source.txt;   sha256sum runs/aday_sqrt/stage1_end.pt >> runs/$d/branch_source.txt; done
+tmux new-session -d -s dallar "cd /workspace/miniple-challenge && COOLDOWN_SHAPE=linear GPU_ID=0 OUT_DIR=runs/kontrol_linear bash scripts/train.sh --resume runs/aday_sqrt/stage1_end.pt && COOLDOWN_SHAPE=1-square GPU_ID=0 OUT_DIR=runs/ablation_1square bash scripts/train.sh --resume runs/aday_sqrt/stage1_end.pt; bash"
+grep -n "cooldown shape\|resumed from" runs/kontrol_linear/train.log
+tail -n 3 runs/kontrol_linear/train.log
+grep -n "cooldown shape\|resumed from" runs/kontrol_linear/train.log
+tail -n 3 runs/kontrol_linear/train.log
+tail -n 5 runs/kontrol_linear/train.log
+cd miniple-challenge/
+tail -n 5 runs/kontrol_linear/train.log
+tail -n 5 runs/aday_1square/train.log
+tail -n 5 runs/ablation_1square/train.log
+cd miniple-challenge/
+tail -n 5 runs/ablation_1square/train.log
+cd /workspace/miniple-challenge
+source .venv/bin/activate
+for d in kontrol_linear ablation_1square; do   echo "== $d: $(cat runs/$d/status)";   CUDA_VISIBLE_DEVICES=0 python scripts/evaluate_loss.py     --checkpoint runs/$d/final_l3_mix.pt     --data-dir baselines/validation --batch-size 20     --out runs/$d/validation.json;   python loss_plots.py runs/$d;   sha256sum runs/$d/final_l3_mix.pt > runs/$d/final_l3_mix.sha256; done
+tar czf cooldown_dallar_loglar.tar.gz --exclude='*.pt' -C runs kontrol_linear ablation_1square
+df -h /workspace
+cd /workspace/miniple-challenge
+tmux kill-session -t dallar
+for d in aday_sqrt_dal ablation_square; do   mkdir -p runs/$d;   cp cooldown_shape.patch runs/$d/change.patch;   git rev-parse HEAD > runs/$d/git_commit.txt;   echo "branched from runs/aday_sqrt/stage1_end.pt (optimizer step 12817)" > runs/$d/branch_source.txt;   sha256sum runs/aday_sqrt/stage1_end.pt >> runs/$d/branch_source.txt; done
+tmux new-session -d -s dallar2 "cd /workspace/miniple-challenge && COOLDOWN_SHAPE=1-sqrt GPU_ID=0 OUT_DIR=runs/aday_sqrt_dal bash scripts/train.sh --resume runs/aday_sqrt/stage1_end.pt && COOLDOWN_SHAPE=square GPU_ID=0 OUT_DIR=runs/ablation_square bash scripts/train.sh --resume runs/aday_sqrt/stage1_end.pt; bash"
+cd /workspace/miniple-challenge
+python3 - <<'EOF'
+import json, glob
+print(f"{'koşu':<20} {'başlangıç adımı':>15} {'süre (saat)':>12} {'maliyet ($)':>12}")
+for p in sorted(glob.glob('runs/*/metrics.jsonl')):
+    ev = [json.loads(l) for l in open(p)]
+    st = [e for e in ev if e['event'] == 'start']
+    en = [e for e in ev if e['event'] == 'complete']
+    name = p.split('/')[1]
+    if not st:
+        continue
+    if en:
+        h = (en[-1]['time_unix'] - st[-1]['time_unix']) / 3600
+        print(f"{name:<20} {st[-1]['step']:>15} {h:>12.2f} {h * 0.209:>12.2f}")
+    else:
+        print(f"{name:<20} {st[-1]['step']:>15} {'devam ediyor':>12}")
+EOF
+
+grep -n "cooldown shape\|resumed from" runs/aday_sqrt_dal/train.log
+tail -n 5 runs/aday_sqrt_dal/train.log
+cd /workspace/miniple-challenge
+python3 - <<'EOF'
+import json, glob
+print(f"{'koşu':<20} {'başlangıç adımı':>15} {'süre (saat)':>12} {'maliyet ($)':>12}")
+for p in sorted(glob.glob('runs/*/metrics.jsonl')):
+    ev = [json.loads(l) for l in open(p)]
+    st = [e for e in ev if e['event'] == 'start']
+    en = [e for e in ev if e['event'] == 'complete']
+    name = p.split('/')[1]
+    if not st:
+        continue
+    if en:
+        h = (en[-1]['time_unix'] - st[-1]['time_unix']) / 3600
+        print(f"{name:<20} {st[-1]['step']:>15} {h:>12.2f} {h * 0.209:>12.2f}")
+    else:
+        print(f"{name:<20} {st[-1]['step']:>15} {'devam ediyor':>12}")
+EOF
+
+cd /workspace/miniple-challenge
+source .venv/bin/activate
+for d in aday_sqrt_dal ablation_square; do   echo "== $d: $(cat runs/$d/status)";   CUDA_VISIBLE_DEVICES=0 python scripts/evaluate_loss.py     --checkpoint runs/$d/final_l3_mix.pt     --data-dir baselines/validation --batch-size 20     --out runs/$d/validation.json;   python loss_plots.py runs/$d;   sha256sum runs/$d/final_l3_mix.pt > runs/$d/final_l3_mix.sha256; done
+tar czf cooldown_dallar2_loglar.tar.gz --exclude='*.pt' -C runs aday_sqrt_dal ablation_square
+python3 - <<'EOF'
+import json
+runs = ["kontrol_linear", "aday_sqrt_dal", "aday_sqrt", "ablation_square", "ablation_1square"]
+shape = {"kontrol_linear": "linear", "aday_sqrt_dal": "1-sqrt (dal)", "aday_sqrt": "1-sqrt (kesintisiz)",
+         "ablation_square": "square", "ablation_1square": "1-square"}
+base = json.load(open("runs/kontrol_linear/validation.json"))["loss"]
+print(f"{'koşu':<18}{'şekil':<22}{'final CE':>10}{'fark':>10}{'süre(sa)':>10}")
+for r in runs:
+    ce = json.load(open(f"runs/{r}/validation.json"))["loss"]
+    ev = [json.loads(l) for l in open(f"runs/{r}/metrics.jsonl")]
+    st = [e for e in ev if e["event"] == "start"][-1]
+    en = [e for e in ev if e["event"] == "complete"][-1]
+    print(f"{r:<18}{shape[r]:<22}{ce:>10.5f}{ce - base:>+10.5f}{(en['time_unix'] - st['time_unix']) / 3600:>10.2f}")
+print()
+v = {r: {e["step"]: e["loss"] for e in map(json.loads, open(f"runs/{r}/metrics.jsonl"))
+         if e["event"] == "validation"} for r in runs}
+print("  adım" + "".join(f"{shape[r][:12]:>14}" for r in runs))
+for s in [13000, 13500, 14000, 15000, 16000, 17000, 18000, 18310]:
+    print(f"{s:>6}" + "".join(f"{v[r].get(s, float('nan')):>14.4f}" for r in runs))
+EOF
+
+tmux ls
+nvidia-smi
+cd /workspace/miniple-challenge
+git apply --check swiglu.patch && git apply swiglu.patch
+git status --short
+for d in swiglu_aday silu_ablation; do mkdir -p runs/$d; done
+.venv/bin/python -m unittest discover -s tests -p "test_cooldown_shape.py" -v 2>&1 | tee runs/swiglu_aday/test_cooldown_shape.log
+.venv/bin/python -m unittest discover -s tests -p "test_mlp_type.py" -v 2>&1 | tee runs/swiglu_aday/test_mlp_type.log
+df -h /workspace
+tmux kill-session -t aday; tmux kill-session -t dallar2; tmux kill-session -t kurulum
+tmux ls
+cd /workspace/miniple-challenge
+for d in swiglu_aday silu_ablation; do   cp cooldown_shape.patch runs/$d/1_cooldown_shape.patch;   cp swiglu.patch runs/$d/2_swiglu.patch;   git rev-parse HEAD > runs/$d/git_commit.txt;   nvidia-smi > runs/$d/nvidia-smi.txt;   .venv/bin/python -m pip freeze > runs/$d/environment.txt; done
+cp runs/swiglu_aday/test_*.log runs/silu_ablation/
+tmux new-session -d -s ffn "cd /workspace/miniple-challenge && MLP_TYPE=swiglu GPU_ID=0 OUT_DIR=runs/swiglu_aday bash scripts/train.sh && MLP_TYPE=silu GPU_ID=0 OUT_DIR=runs/silu_ablation bash scripts/train.sh; bash"
+grep -n "trainable parameters\|mlp:\|cooldown shape" runs/swiglu_aday/train.log
+tail -n 3 runs/swiglu_aday/train.log
+grep -n "trainable parameters\|mlp:\|cooldown shape" runs/swiglu_aday/train.log
+tail -n 3 runs/swiglu_aday/train.log
+grep -n "trainable parameters\|mlp:\|cooldown shape" runs/swiglu_aday/train.log
+tail -n 3 runs/swiglu_aday/train.log
+grep -n "trainable parameters\|mlp:\|cooldown shape" runs/swiglu_aday/train.log
+tail -n 3 runs/swiglu_aday/train.log
+cd miniple-challenge/
+tail -n 3 runs/swiglu_aday/train.log
+tail -n 5 runs/swiglu_aday/train.log
+cd miniple-challenge/
+tail -n 5 runs/swiglu_aday/train.log
+cd /workspace/miniple-challenge
+cat runs/swiglu_aday/status
+grep -n "mlp:" runs/silu_ablation/train.log
+python3 - <<'EOF'
+import json
+def vals(p):
+    return {e["step"]: e["loss"] for e in map(json.loads, open(p)) if e["event"] == "validation"}
+pre  = vals("runs/aday_sqrt/metrics.jsonl")       # relu2; 12.817'ye kadar ayarlar referansla aynı
+cool = vals("runs/kontrol_linear/metrics.jsonl")  # relu2; linear cooldown
+control = {**{s: v for s, v in pre.items() if s < 12817}, **cool}
+sw = vals("runs/swiglu_aday/metrics.jsonl")
+ev = [json.loads(l) for l in open("runs/swiglu_aday/metrics.jsonl")]
+st = [e for e in ev if e["event"] == "start"][-1]["time_unix"]
+en = [e for e in ev if e["event"] == "complete"][-1]["time_unix"]
+print(f"swiglu süresi: {(en - st) / 3600:.2f} saat\n")
+print("  adım   kontrol   swiglu     fark")
+for s in [500, 1000, 2000, 4000, 6000, 8000, 10000, 12000, 12750,
+          13500, 14000, 15000, 16000, 17000, 18000, 18310]:
+    if s in control and s in sw:
+        print(f"{s:>6}  {control[s]:.4f}   {sw[s]:.4f}   {sw[s] - control[s]:+.4f}")
+EOF
+
+cd /workspace/miniple-challenge
+source .venv/bin/activate
+cat runs/silu_ablation/status
+for d in swiglu_aday silu_ablation; do   CUDA_VISIBLE_DEVICES=0 python scripts/evaluate_loss.py     --checkpoint runs/$d/final_l3_mix.pt     --data-dir baselines/validation --batch-size 20     --out runs/$d/validation.json > /dev/null;   python loss_plots.py runs/$d;   sha256sum runs/$d/final_l3_mix.pt > runs/$d/final_l3_mix.sha256; done
+tar czf ffn_loglar.tar.gz --exclude='*.pt' -C runs swiglu_aday silu_ablation
+python3 - <<'EOF'
+import json
+base = json.load(open("runs/kontrol_linear/validation.json"))["loss"]
+for r, name in [("kontrol_linear", "ReLU² (kontrol)"), ("swiglu_aday", "SwiGLU"), ("silu_ablation", "SiLU (kapısız)")]:
+    ce = json.load(open(f"runs/{r}/validation.json"))["loss"]
+    print(f"{name:<18} {ce:.5f}  {ce - base:+.5f}")
+EOF
+
+rm -f runs/*/mix_start.pt
+df -h /workspace
+git apply --check local_window.patch && git apply local_window.patch
+for d in pencere_512 pencere_128; do mkdir -p runs/$d; done
+for t in test_cooldown_shape test_mlp_type test_local_window; do   .venv/bin/python -m unittest discover -s tests -p "$t.py" -v 2>&1 | tee runs/pencere_512/$t.log; done
+cd /workspace/miniple-challenge
+d=pencere_512
+cp cooldown_shape.patch runs/$d/1_cooldown_shape.patch
+cp swiglu.patch runs/$d/2_swiglu.patch
+cp local_window.patch runs/$d/3_local_window.patch
+git rev-parse HEAD > runs/$d/git_commit.txt
+nvidia-smi > runs/$d/nvidia-smi.txt
+.venv/bin/python -m pip freeze > runs/$d/environment.txt
+rmdir runs/pencere_128
+tmux kill-session -t ffn
+tmux new-session -d -s pencere "cd /workspace/miniple-challenge && LOCAL_WINDOW=512 GPU_ID=0 OUT_DIR=runs/pencere_512 bash scripts/train.sh; bash"
+grep -n "trainable parameters\|mlp:\|attention windows\|cooldown shape" runs/pencere_512/train.log
+tail -n 3 runs/pencere_512/train.log
+grep -n "trainable parameters\|mlp:\|attention windows\|cooldown shape" runs/pencere_512/train.log
+tail -n 3 runs/pencere_512/train.log
+grep -n "trainable parameters\|mlp:\|attention windows\|cooldown shape" runs/pencere_512/train.log
+tail -n 3 runs/pencere_512/train.log
+cd miniple-challenge/
+tail -n 3 runs/pencere_512/train.log
+tail -n 5 runs/pencere_512/train.log
+tail -n 10 runs/pencere_512/train.log
+tail -n 20 runs/pencere_512/train.log
+tail -n 30 runs/pencere_512/train.log
+tail -n 50 runs/pencere_512/train.log
+tail -n 5 runs/pencere_512/train.log
+tmux ls
+cd /workspace/miniple-challenge
+cat runs/pencere_512/status
+tail -n 4 runs/pencere_512/train.log
+nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv
+source .venv/bin/activate
+CUDA_VISIBLE_DEVICES=0 python scripts/evaluate_loss.py   --checkpoint runs/pencere_512/final_l3_mix.pt   --data-dir baselines/validation --batch-size 20   --out runs/pencere_512/validation.json > /dev/null
+python loss_plots.py runs/pencere_512
+sha256sum runs/pencere_512/final_l3_mix.pt > runs/pencere_512/final_l3_mix.sha256
+tar czf pencere_loglar.tar.gz --exclude='*.pt' -C runs pencere_512
+python3 - <<'EOF'
+import json
+def vals(p):
+    return {e["step"]: e["loss"] for e in map(json.loads, open(p)) if e["event"] == "validation"}
+pre, cool = vals("runs/aday_sqrt/metrics.jsonl"), vals("runs/kontrol_linear/metrics.jsonl")
+control = {**{s: v for s, v in pre.items() if s < 12817}, **cool}
+w = vals("runs/pencere_512/metrics.jsonl")
+ev = [json.loads(l) for l in open("runs/pencere_512/metrics.jsonl")]
+st = [e for e in ev if e["event"] == "start"][-1]["time_unix"]
+en = [e for e in ev if e["event"] == "complete"][-1]["time_unix"]
+ce = json.load(open("runs/pencere_512/validation.json"))["loss"]
+print(f"süre: {(en - st) / 3600:.2f} saat")
+print(f"final CE (evaluate_loss): {ce:.5f}   kontrol: 3.01007   fark: {ce - 3.010068677:+.5f}\n")
+print("  adım   kontrol   pencere512   fark")
+for s in [500, 1000, 2000, 4000, 6000, 8000, 10000, 12000, 12750,
+          13500, 14000, 15000, 16000, 17000, 18000, 18310]:
+    if s in control and s in w:
+        print(f"{s:>6}  {control[s]:.4f}   {w[s]:.4f}     {w[s] - control[s]:+.4f}")
+EOF
+
+df -h /workspace
+rm -f runs/*/latest.pt runs/*/mix_start.pt
+df -h /workspace
+d=pencere_128; mkdir -p runs/$d
+cp cooldown_shape.patch runs/$d/1_cooldown_shape.patch
+cp swiglu.patch runs/$d/2_swiglu.patch
+cp local_window.patch runs/$d/3_local_window.patch
+cp runs/pencere_512/test_*.log runs/$d/
+git rev-parse HEAD > runs/$d/git_commit.txt
+nvidia-smi > runs/$d/nvidia-smi.txt
+.venv/bin/python -m pip freeze > runs/$d/environment.txt
+tmux kill-session -t pencere
+tmux new-session -d -s pencere128 "cd /workspace/miniple-challenge && LOCAL_WINDOW=128 GPU_ID=0 OUT_DIR=runs/pencere_128 bash scripts/train.sh; bash"
+grep -n "attention windows" runs/pencere_128/train.log
+tail -n 7 runs/pencere_128/train.log
+cd miniple-challenge/
+tail -n 7 runs/pencere_128/train.log
+cd /workspace/miniple-challenge
+source .venv/bin/activate
+cat runs/pencere_128/status
+CUDA_VISIBLE_DEVICES=0 python scripts/evaluate_loss.py   --checkpoint runs/pencere_128/final_l3_mix.pt   --data-dir baselines/validation --batch-size 20   --out runs/pencere_128/validation.json > /dev/null
+python loss_plots.py runs/pencere_128
+sha256sum runs/pencere_128/final_l3_mix.pt > runs/pencere_128/final_l3_mix.sha256
+tar czf pencere128_loglar.tar.gz --exclude='*.pt' -C runs pencere_128
+python3 -c "import json; [print(f'{r}: {json.load(open(f\"runs/{r}/validation.json\"))[\"loss\"]:.5f}') for r in ['pencere_128','kontrol_linear','pencere_512']]"
+cd /workspace/miniple-challenge
+rm -f runs/*/latest.pt runs/*/mix_start.pt
+df -h /workspace
+cp scripts/train.sh /tmp/train.sh.before
+sed -i 's/--seed 1337/--seed "${SEED:-1337}"/' scripts/train.sh
+diff -u /tmp/train.sh.before scripts/train.sh > seed.patch; cat seed.patch
+cd /workspace/miniple-challenge
+for d in tohum1338_512 tohum1338_256; do   mkdir -p runs/$d;   cp cooldown_shape.patch runs/$d/1_cooldown_shape.patch;   cp swiglu.patch runs/$d/2_swiglu.patch;   cp local_window.patch runs/$d/3_local_window.patch;   cp seed.patch runs/$d/4_seed.patch;   cp runs/pencere_512/test_*.log runs/$d/;   git rev-parse HEAD > runs/$d/git_commit.txt;   nvidia-smi > runs/$d/nvidia-smi.txt;   .venv/bin/python -m pip freeze > runs/$d/environment.txt; done
+tmux kill-session -t pencere128
+tmux new-session -d -s tohum "cd /workspace/miniple-challenge && SEED=1338 LOCAL_WINDOW=512 GPU_ID=0 OUT_DIR=runs/tohum1338_512 bash scripts/train.sh && SEED=1338 GPU_ID=0 OUT_DIR=runs/tohum1338_256 bash scripts/train.sh; bash"
+grep -o '"seed": [0-9]*' runs/tohum1338_512/metrics.jsonl | head -1
+grep -n "attention windows" runs/tohum1338_512/train.log
+tail -n 2 runs/tohum1338_512/train.log
+cd miniple-challenge/
+tail -n 2 runs/tohum1338_512/train.log
+grep -o '"seed": [0-9]*' runs/tohum1338_256/metrics.jsonl | head -1
+grep -n "attention windows" runs/tohum1338_256/train.log
+grep -o '"seed": [0-9]*' runs/tohum1338_256/metrics.jsonl | head -1
+grep -n "attention windows" runs/tohum1338_256/train.log
+tail -n 2 runs/tohum1338_256/train.log
+cd miniple-challenge/
+tail -n 2 runs/tohum1338_256/train.log
+cd /workspace/miniple-challenge
+source .venv/bin/activate
+cat runs/tohum1338_256/status
+for d in tohum1338_512 tohum1338_256; do   CUDA_VISIBLE_DEVICES=0 python scripts/evaluate_loss.py     --checkpoint runs/$d/final_l3_mix.pt     --data-dir baselines/validation --batch-size 20     --out runs/$d/validation.json > /dev/null;   python loss_plots.py runs/$d;   sha256sum runs/$d/final_l3_mix.pt > runs/$d/final_l3_mix.sha256; done
+tar czf tohum1338_loglar.tar.gz --exclude='*.pt' -C runs tohum1338_512 tohum1338_256
+python3 -c "import json; [print(f'{r}: {json.load(open(f\"runs/{r}/validation.json\"))[\"loss\"]:.5f}') for r in ['kontrol_linear','pencere_512','tohum1338_256','tohum1338_512','pencere_128']]"
+for d in tohum1338_sqrt_dal tohum1338_1square_dal; do   mkdir -p runs/$d;   cp cooldown_shape.patch runs/$d/1_cooldown_shape.patch;   cp swiglu.patch runs/$d/2_swiglu.patch;   cp local_window.patch runs/$d/3_local_window.patch;   cp seed.patch runs/$d/4_seed.patch;   git rev-parse HEAD > runs/$d/git_commit.txt;   echo "branched from runs/tohum1338_256/stage1_end.pt (optimizer step 12817)" > runs/$d/branch_source.txt;   sha256sum runs/tohum1338_256/stage1_end.pt >> runs/$d/branch_source.txt; done
+tmux kill-session -t tohum
+tmux new-session -d -s dal1338 "cd /workspace/miniple-challenge && SEED=1338 COOLDOWN_SHAPE=1-sqrt GPU_ID=0 OUT_DIR=runs/tohum1338_sqrt_dal bash scripts/train.sh --resume runs/tohum1338_256/stage1_end.pt && SEED=1338 COOLDOWN_SHAPE=1-square GPU_ID=0 OUT_DIR=runs/tohum1338_1square_dal bash scripts/train.sh --resume runs/tohum1338_256/stage1_end.pt; bash"
+grep -n "cooldown shape\|resumed from" runs/tohum1338_sqrt_dal/train.log
+tail -n 2 runs/tohum1338_sqrt_dal/train.log
+cd miniple-challenge/
+tail -n 2 runs/tohum1338_sqrt_dal/train.log
+cd miniple-challenge/
+tail -n 2 runs/tohum1338_1square_dal/train.log
+cd /workspace/miniple-challenge
+source .venv/bin/activate
+for d in tohum1338_256 tohum1338_sqrt_dal tohum1338_1square_dal; do   echo "== $d: $(cat runs/$d/status)";   if [ ! -f runs/$d/validation.json ]; then     CUDA_VISIBLE_DEVICES=0 python scripts/evaluate_loss.py       --checkpoint runs/$d/final_l3_mix.pt       --data-dir baselines/validation --batch-size 20       --out runs/$d/validation.json > /dev/null;     python loss_plots.py runs/$d;     sha256sum runs/$d/final_l3_mix.pt > runs/$d/final_l3_mix.sha256;   fi; done
+tar czf tohum1338_dallar_loglar.tar.gz --exclude='*.pt' -C runs tohum1338_sqrt_dal tohum1338_1square_dal
+python3 - <<'EOF'
+import json
+ce = lambda r: json.load(open(f"runs/{r}/validation.json"))["loss"]
+rows = [("1337", "kontrol_linear", "aday_sqrt_dal", "ablation_1square"),
+        ("1338", "tohum1338_256", "tohum1338_sqrt_dal", "tohum1338_1square_dal")]
+print("seed   linear    1-sqrt    1-square   1sqrt-lin  1square-lin")
+for seed, lin, sq, sq1 in rows:
+    a, b, c = ce(lin), ce(sq), ce(sq1)
+    print(f"{seed}  {a:.5f}  {b:.5f}  {c:.5f}   {b - a:+.5f}   {c - a:+.5f}")
+EOF
+
+cd /workspace/miniple-challenge
+P=/workspace/miniple-challenge/teslim_paketi; mkdir -p $P
+# 1) Yazdığın komutlar
+history > $P/shell_history.txt
+cp ~/.bash_history $P/bash_history.txt 2>/dev/null
+# 2) Ortam ayrıntıları
+.venv/bin/python --version > $P/python_version.txt 2>&1
+nvidia-smi -L > $P/gpu_uuid.txt
+nvidia-smi -q > $P/nvidia-smi-q.txt
+lscpu > $P/cpu.txt; free -h > $P/ram.txt; df -h > $P/disk.txt; uname -a > $P/os.txt
+# 3) Kodun son hali: bütün yamaların birleşimi, yeni test dosyaları dahil
+git rev-parse HEAD > $P/git_head.txt
+git add -N tests/
+git diff > $P/final_stacked.patch
+git status --short > $P/git_status.txt
+# 4) Makinede hangi koşular var
+ls -la runs/ > $P/runs_listing.txt
+# 5) Eğitim verisinin SHA doğrulaması
+cp data/ultrafineweb_3b/metadata.json $P/data_metadata.json
+(cd data/ultrafineweb_3b && sha256sum -c ../../baselines/3b/data.sha256) > $P/data_sha256_check.txt 2>&1
+# 6) Demo örnekleri: sabit prompt, greedy (temperature 0), yani her seferinde aynı çıktı
+for run in aday_sqrt kontrol_linear; do   ck=runs/$run/final_l3_mix.pt;   [ -f $ck ] || { echo "YOK: $ck" >> $P/generation_samples.txt; continue; };   for prompt in "The capital of Italy is" "In machine learning, overfitting means" "Once upon a time, a small robot"; do     echo "### $run | $prompt" >> $P/generation_samples.txt;     CUDA_VISIBLE_DEVICES=0 .venv/bin/python scripts/generate.py --checkpoint $ck       --data-dir data/ultrafineweb_3b --prompt "$prompt" --max-new-tokens 64       --temperature 0 --no-compile --no-cuda-graph >> $P/generation_samples.txt 2>&1;   done; done
+tar czf teslim_paketi.tar.gz teslim_paketi && ls -lh teslim_paketi.tar.gz
+

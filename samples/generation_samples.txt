@@ -1,0 +1,168 @@
+### aday_sqrt | The capital of Italy is
+{
+  "prompt": "The capital of Italy is",
+  "continuations": [
+    " located in the city of Milan, which is situated in the southern part of the country. The capital city is located in the city of Milan, which is located in the northern part of the country. The capital city is located in the city of Milan, which is located in the southern part of the country"
+  ],
+  "temperature": 0.0,
+  "top_p": 0.95,
+  "top_k": 20,
+  "seconds_including_prefill": 1.0187724700663239,
+  "computed_tokens": 64,
+  "total_tokens_per_second": 62.82070028436623,
+  "tokens_per_second_per_sequence": 62.82070028436623
+}
+### aday_sqrt | In machine learning, overfitting means
+{
+  "prompt": "In machine learning, overfitting means",
+  "continuations": [
+    " that the model is trained on a large number of data points, and the model is trained on a small number of data points. Overfitting can lead to inaccurate predictions, as the model is trained on a small number of data points. In contrast, overfitting can lead to better predictions, as the model is trained on"
+  ],
+  "temperature": 0.0,
+  "top_p": 0.95,
+  "top_k": 20,
+  "seconds_including_prefill": 0.9822658349294215,
+  "computed_tokens": 64,
+  "total_tokens_per_second": 65.15547800214243,
+  "tokens_per_second_per_sequence": 65.15547800214243
+}
+### aday_sqrt | Once upon a time, a small robot
+{
+  "prompt": "Once upon a time, a small robot",
+  "continuations": [
+    " was working on a project that required a simple, low-cost, and low-cost way to make a robot. The robot was a 3D printer, and the robot was a 3D printer. The robot was a 3D printer, and the robot was a 3D printer. The robot was a"
+  ],
+  "temperature": 0.0,
+  "top_p": 0.95,
+  "top_k": 20,
+  "seconds_including_prefill": 0.9871732029132545,
+  "computed_tokens": 64,
+  "total_tokens_per_second": 64.83158154124231,
+  "tokens_per_second_per_sequence": 64.83158154124231
+}
+### kontrol_linear | The capital of Italy is
+{
+  "prompt": "The capital of Italy is",
+  "continuations": [
+    " the city of Milan, which is located in the province of Piedmont. Milan is a city with a population of approximately 1.5 million people, and it is the capital of the Republic of Italy. Milan is also the capital of the Republic of Italy, which is located in the province of"
+  ],
+  "temperature": 0.0,
+  "top_p": 0.95,
+  "top_k": 20,
+  "seconds_including_prefill": 0.9717094730585814,
+  "computed_tokens": 64,
+  "total_tokens_per_second": 65.86330768038282,
+  "tokens_per_second_per_sequence": 65.86330768038282
+}
+### kontrol_linear | In machine learning, overfitting means
+{
+  "prompt": "In machine learning, overfitting means",
+  "continuations": [
+    " that the model is trained on a large number of examples, and overfitting means that the model is trained on a small number of examples. Overfitting can be a problem in many areas of machine learning, including image classification, image segmentation, and image classification. Overfitting can be a problem in many areas of machine learning"
+  ],
+  "temperature": 0.0,
+  "top_p": 0.95,
+  "top_k": 20,
+  "seconds_including_prefill": 0.998065483989194,
+  "computed_tokens": 64,
+  "total_tokens_per_second": 64.12404899946718,
+  "tokens_per_second_per_sequence": 64.12404899946718
+}
+### kontrol_linear | Once upon a time, a small robot
+{
+  "prompt": "Once upon a time, a small robot",
+  "continuations": [
+    " was working on a project that would eventually become a reality. It was a robot that could perform a wide range of tasks, from navigating through a maze to navigating through a room. The robot was a small, lightweight, and lightweight robot that could be easily transported and used in various ways. It was a robot that could"
+  ],
+  "temperature": 0.0,
+  "top_p": 0.95,
+  "top_k": 20,
+  "seconds_including_prefill": 0.970773478038609,
+  "computed_tokens": 64,
+  "total_tokens_per_second": 65.9268114012635,
+  "tokens_per_second_per_sequence": 65.9268114012635
+}
+### aday_sqrt | The capital of Italy is
+{
+  "prompt": "The capital of Italy is",
+  "continuations": [
+    " located in the city of Milan, which is situated in the southern part of the country. The capital city is located in the city of Milan, which is located in the northern part of the country. The capital city is located in the city of Milan, which is located in the southern part of the country"
+  ],
+  "temperature": 0.0,
+  "top_p": 0.95,
+  "top_k": 20,
+  "seconds_including_prefill": 0.9745115808909759,
+  "computed_tokens": 64,
+  "total_tokens_per_second": 65.67392451250925,
+  "tokens_per_second_per_sequence": 65.67392451250925
+}
+### aday_sqrt | In machine learning, overfitting means
+{
+  "prompt": "In machine learning, overfitting means",
+  "continuations": [
+    " that the model is trained on a large number of data points, and the model is trained on a small number of data points. Overfitting can lead to inaccurate predictions, as the model is trained on a small number of data points. In contrast, overfitting can lead to better predictions, as the model is trained on"
+  ],
+  "temperature": 0.0,
+  "top_p": 0.95,
+  "top_k": 20,
+  "seconds_including_prefill": 1.0530555150471628,
+  "computed_tokens": 64,
+  "total_tokens_per_second": 60.775523308601315,
+  "tokens_per_second_per_sequence": 60.775523308601315
+}
+### aday_sqrt | Once upon a time, a small robot
+{
+  "prompt": "Once upon a time, a small robot",
+  "continuations": [
+    " was working on a project that required a simple, low-cost, and low-cost way to make a robot. The robot was a 3D printer, and the robot was a 3D printer. The robot was a 3D printer, and the robot was a 3D printer. The robot was a"
+  ],
+  "temperature": 0.0,
+  "top_p": 0.95,
+  "top_k": 20,
+  "seconds_including_prefill": 0.9824927150039002,
+  "computed_tokens": 64,
+  "total_tokens_per_second": 65.14043210971384,
+  "tokens_per_second_per_sequence": 65.14043210971384
+}
+### kontrol_linear | The capital of Italy is
+{
+  "prompt": "The capital of Italy is",
+  "continuations": [
+    " the city of Milan, which is located in the province of Piedmont. Milan is a city with a population of approximately 1.5 million people, and it is the capital of the Republic of Italy. Milan is also the capital of the Republic of Italy, which is located in the province of"
+  ],
+  "temperature": 0.0,
+  "top_p": 0.95,
+  "top_k": 20,
+  "seconds_including_prefill": 0.997673665988259,
+  "computed_tokens": 64,
+  "total_tokens_per_second": 64.14923254148835,
+  "tokens_per_second_per_sequence": 64.14923254148835
+}
+### kontrol_linear | In machine learning, overfitting means
+{
+  "prompt": "In machine learning, overfitting means",
+  "continuations": [
+    " that the model is trained on a large number of examples, and overfitting means that the model is trained on a small number of examples. Overfitting can be a problem in many areas of machine learning, including image classification, image segmentation, and image classification. Overfitting can be a problem in many areas of machine learning"
+  ],
+  "temperature": 0.0,
+  "top_p": 0.95,
+  "top_k": 20,
+  "seconds_including_prefill": 1.007438842090778,
+  "computed_tokens": 64,
+  "total_tokens_per_second": 63.52742948363818,
+  "tokens_per_second_per_sequence": 63.52742948363818
+}
+### kontrol_linear | Once upon a time, a small robot
+{
+  "prompt": "Once upon a time, a small robot",
+  "continuations": [
+    " was working on a project that would eventually become a reality. It was a robot that could perform a wide range of tasks, from navigating through a maze to navigating through a room. The robot was a small, lightweight, and lightweight robot that could be easily transported and used in various ways. It was a robot that could"
+  ],
+  "temperature": 0.0,
+  "top_p": 0.95,
+  "top_k": 20,
+  "seconds_including_prefill": 0.9999147260095924,
+  "computed_tokens": 64,
+  "total_tokens_per_second": 64.0054580008116,
+  "tokens_per_second_per_sequence": 64.0054580008116
+}

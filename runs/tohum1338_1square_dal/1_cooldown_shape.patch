@@ -1,0 +1,184 @@
+diff --git a/scripts/train.sh b/scripts/train.sh
+index f0a215a..53b28af 100644
+--- a/scripts/train.sh
++++ b/scripts/train.sh
+@@ -10,6 +10,7 @@ stage1_tokens="${STAGE1_TOKENS:-2100000000}"
+ decay_tokens="${DECAY_TOKENS:-900000000}"
+ mix_start_tokens="${MIX_START_TOKENS:-1500000000}"
+ warmup_tokens="${WARMUP_TOKENS:-10000000}"
++cooldown_shape="${COOLDOWN_SHAPE:-linear}"
+ export OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"
+ export TORCHINDUCTOR_COMPILE_THREADS="${TORCHINDUCTOR_COMPILE_THREADS:-4}"
+ export PYTHONUNBUFFERED=1
+@@ -64,6 +65,7 @@ printf '%s\n' training >"$out_dir/status"
+   --mix-start-tokens "$mix_start_tokens" \
+   --micro-batch 20 --grad-accum 4 --seq-len 2048 \
+   --lr 6e-4 --muon-lr 8e-4 --warmup-tokens "$warmup_tokens" \
++  --cooldown-shape "$cooldown_shape" \
+   --attn flash --loss-backend liger --dtype bf16 \
+   --sampled-softmax pr360 --full-softmax-at-decay \
+   --compile --compile-mode max-autotune-no-cudagraphs \
+diff --git a/tests/test_cooldown_shape.py b/tests/test_cooldown_shape.py
+new file mode 100644
+index 0000000..00a6d96
+--- /dev/null
++++ b/tests/test_cooldown_shape.py
+@@ -0,0 +1,78 @@
++"""CPU checks for the --cooldown-shape option of train.wsd_lr.
++
++Expected values are worked out by hand, not by re-running the formula:
++  x = 0.25 -> linear 0.75, 1-sqrt 0.5, square 0.5625, 1-square 0.9375
++  x = 0.50 -> linear 0.5,  1-sqrt 1 - 1/sqrt(2), square 0.25, 1-square 0.75
++"""
++from pathlib import Path
++import sys
++import unittest
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT))
++from train import COOLDOWN_SHAPES, wsd_lr  # noqa: E402
++
++# The real 3B schedule printed by train.py.
++TOTAL, STAGE1, WARMUP = 18_310, 12_817, 62
++DECAY = TOTAL - STAGE1  # 5,493 steps; frac = index / 5,492
++MID = STAGE1 + 2_746  # frac = 2,746 / 5,492 = 0.5 exactly
++
++
++def starter_wsd_lr(step, total_steps, stage1_steps, base_lr, warmup_steps):
++    """Verbatim copy of the starter's schedule, kept as the regression reference."""
++    warmup_steps = max(1, int(warmup_steps))
++    if step < warmup_steps:
++        return base_lr * (step + 1) / warmup_steps
++    if step < stage1_steps:
++        return base_lr
++    decay_steps = max(1, total_steps - stage1_steps)
++    decay_index = step - stage1_steps
++    if decay_steps == 1:
++        return 0.0
++    frac = min(1.0, decay_index / (decay_steps - 1))
++    return base_lr * (1.0 - frac)
++
++
++class CooldownShapeTest(unittest.TestCase):
++    def test_default_and_linear_match_starter_exactly(self):
++        for step in (0, 30, 61, 62, 5_000, STAGE1 - 1, STAGE1, MID, TOTAL - 1):
++            expected = starter_wsd_lr(step, TOTAL, STAGE1, 1.0, WARMUP)
++            self.assertEqual(wsd_lr(step, TOTAL, STAGE1, 1.0, WARMUP), expected)
++            self.assertEqual(wsd_lr(step, TOTAL, STAGE1, 1.0, WARMUP, shape="linear"), expected)
++
++    def test_hand_computed_quarter_point(self):
++        # Small schedule with 5 decay steps: step 11 is decay index 1 -> x = 1/4.
++        expected = {"linear": 0.75, "1-sqrt": 0.5, "square": 0.5625, "1-square": 0.9375}
++        for shape, value in expected.items():
++            self.assertAlmostEqual(wsd_lr(11, 15, 10, 1.0, 2, shape=shape), value, places=12)
++
++    def test_hand_computed_midpoint_of_real_schedule(self):
++        expected = {"linear": 0.5, "1-sqrt": 1 - 0.5 ** 0.5, "square": 0.25, "1-square": 0.75}
++        for shape, value in expected.items():
++            self.assertAlmostEqual(wsd_lr(MID, TOTAL, STAGE1, 1.0, WARMUP, shape=shape), value, places=12)
++
++    def test_cooldown_starts_at_one_and_ends_at_zero(self):
++        for shape in COOLDOWN_SHAPES:
++            self.assertEqual(wsd_lr(STAGE1, TOTAL, STAGE1, 1.0, WARMUP, shape=shape), 1.0)
++            self.assertEqual(wsd_lr(TOTAL - 1, TOTAL, STAGE1, 1.0, WARMUP, shape=shape), 0.0)
++
++    def test_cooldown_never_increases(self):
++        for shape in COOLDOWN_SHAPES:
++            values = [wsd_lr(s, TOTAL, STAGE1, 1.0, WARMUP, shape=shape) for s in range(STAGE1, TOTAL)]
++            self.assertEqual(len(values), DECAY)
++            for earlier, later in zip(values, values[1:]):
++                self.assertLessEqual(later, earlier)
++
++    def test_warmup_and_stable_identical_for_every_shape(self):
++        for step in list(range(0, 70)) + [1_000, 9_155, STAGE1 - 1]:
++            reference = wsd_lr(step, TOTAL, STAGE1, 1.0, WARMUP, shape="linear")
++            for shape in COOLDOWN_SHAPES:
++                self.assertEqual(wsd_lr(step, TOTAL, STAGE1, 1.0, WARMUP, shape=shape), reference)
++
++    def test_unknown_shape_is_rejected(self):
++        with self.assertRaises(ValueError):
++            wsd_lr(MID, TOTAL, STAGE1, 1.0, WARMUP, shape="cosine")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/train.py b/train.py
+index 25751f6..625b5c2 100644
+--- a/train.py
++++ b/train.py
+@@ -141,6 +141,14 @@ class DecayMixtureLoader:
+                 self.loaders[name].load_state_dict(loader_state)
+ 
+ 
++# Cooldown shapes for the final LR decay; x = completed fraction of the cooldown (0 -> 1).
++#   linear   : 1 - x        (starter default, unchanged)
++#   1-sqrt   : 1 - sqrt(x)  (drops fast early, then slowly)
++#   square   : (1 - x)^2    (drops fast early, then slowly; same mean LR as 1-sqrt)
++#   1-square : 1 - x^2      (stays high, then drops fast at the end)
++COOLDOWN_SHAPES = ("linear", "1-sqrt", "square", "1-square")
++
++
+ def parse_args():
+     p = argparse.ArgumentParser(
+         description="Train MiniPLE PLE64 (146.5M with learned sinks) with Ultra-FineWeb L2 -> L3 decay curriculum"
+@@ -152,6 +160,8 @@ def parse_args():
+ 
+     p.add_argument("--stage1-tokens", type=int, default=2_100_000_000)
+     p.add_argument("--decay-tokens", type=int, default=900_000_000)
++    p.add_argument("--cooldown-shape", choices=COOLDOWN_SHAPES, default="linear",
++                   help="Shape of the final LR cooldown; 'linear' reproduces the starter schedule exactly")
+     p.add_argument("--mix-start-tokens", type=int, default=1_500_000_000,
+                    help="Switch from L2-only to the 75/12.5/12.5 mixture after this many tokens")
+     p.add_argument("--micro-batch", type=int, default=20)
+@@ -272,8 +282,9 @@ def wsd_lr(
+     stage1_steps: int,
+     base_lr: float,
+     warmup_steps: int,
++    shape: str = "linear",
+ ) -> float:
+-    """Warmup -> Stable -> linear Decay to zero."""
++    """Warmup -> Stable -> Decay to zero; `shape` selects the decay curve (see COOLDOWN_SHAPES)."""
+     warmup_steps = max(1, int(warmup_steps))
+ 
+     if step < warmup_steps:
+@@ -288,7 +299,15 @@ def wsd_lr(
+     if decay_steps == 1:
+         return 0.0
+     frac = min(1.0, decay_index / (decay_steps - 1))
+-    return base_lr * (1.0 - frac)
++    if shape == "linear":
++        return base_lr * (1.0 - frac)
++    if shape == "1-sqrt":
++        return base_lr * (1.0 - math.sqrt(frac))
++    if shape == "square":
++        return base_lr * (1.0 - frac) ** 2
++    if shape == "1-square":
++        return base_lr * (1.0 - frac * frac)
++    raise ValueError(f"Unknown cooldown shape {shape!r}; expected one of {COOLDOWN_SHAPES}")
+ 
+ 
+ def save_checkpoint(
+@@ -625,6 +644,7 @@ def main():
+         "tokens_per_step": tokens_per_step,
+         "stage1_steps": stage1_steps,
+         "decay_steps": decay_steps,
++        "cooldown_shape": args.cooldown_shape,
+         "mix_start_steps": mix_start_steps,
+         "mix_start_scheduled_tokens": mix_start_scheduled_tokens,
+         "total_steps": total_steps,
+@@ -657,6 +677,7 @@ def main():
+         f"requested {decay_tokens:,})"
+     )
+     print(f"total:   {total_steps:,} steps ({total_scheduled_tokens:,} predicted tokens)")
++    print(f"cooldown shape: {args.cooldown_shape}")
+     print(
+         f"warmup:  {warmup_steps:,} steps ({warmup_scheduled_tokens:,} predicted tokens; "
+         f"requested {args.warmup_tokens:,}) -> peak LR {args.lr:.2e}"
+@@ -795,6 +816,7 @@ def main():
+             stage1_steps,
+             1.0,
+             warmup_steps,
++            shape=args.cooldown_shape,
+         )
+         lr = args.lr * lr_factor
+         for group in optimizer.param_groups:

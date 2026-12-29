@@ -10,6 +10,9 @@ stage1_tokens="${STAGE1_TOKENS:-2100000000}"
 decay_tokens="${DECAY_TOKENS:-900000000}"
 mix_start_tokens="${MIX_START_TOKENS:-1500000000}"
 warmup_tokens="${WARMUP_TOKENS:-10000000}"
+cooldown_shape="${COOLDOWN_SHAPE:-linear}"
+mlp_type="${MLP_TYPE:-relu2}"
+local_window="${LOCAL_WINDOW:-256}"
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"
 export TORCHINDUCTOR_COMPILE_THREADS="${TORCHINDUCTOR_COMPILE_THREADS:-4}"
 export PYTHONUNBUFFERED=1
@@ -64,9 +67,10 @@ printf '%s\n' training >"$out_dir/status"
   --mix-start-tokens "$mix_start_tokens" \
   --micro-batch 20 --grad-accum 4 --seq-len 2048 \
   --lr 6e-4 --muon-lr 8e-4 --warmup-tokens "$warmup_tokens" \
+  --cooldown-shape "$cooldown_shape" --mlp-type "$mlp_type" --local-window "$local_window" \
   --attn flash --loss-backend liger --dtype bf16 \
   --sampled-softmax pr360 --full-softmax-at-decay \
   --compile --compile-mode max-autotune-no-cudagraphs \
-  --log-interval 10 --eval-interval 250 --eval-sequences 128 --save-interval 1000 --seed 1337 \
+  --log-interval 10 --eval-interval 250 --eval-sequences 128 --save-interval 1000 --seed "${SEED:-1337}" \
   "$@" 2>&1 | tee -a "$out_dir/train.log"
 printf '%s\n' complete >"$out_dir/status"

@@ -1,0 +1,266 @@
+{
+  "schema_version": 1,
+  "status": "filled_for_submission",
+  "track": "A",
+  "run_name": "sqrt-full (run directory aday_sqrt): 1-sqrt LR cooldown, trained from scratch, seed 1337",
+  "hypothesis": "Replacing the default linear learning-rate cooldown (LR multiplier 1 - x over the final 30% of steps, x = fraction of the cooldown elapsed) with a 1 - sqrt(x) cooldown lowers the final full-vocabulary validation CE at the identical 2,999,910,400-token budget, with no change to the architecture, data, optimizer or parameter count. Ablations (1 - x)^2 and 1 - x^2 test whether the benefit comes from the shape of the decay rather than from decaying faster or slower in general.",
+  "code_revision_or_patch": "spindro/miniple-challenge@99aa2da1d91f8873be886a2662cdc4d8d21f2547 + cooldown-shape patch (aday_sqrt/change.patch, byte-identical to 1_cooldown_shape.patch: adds --cooldown-shape {linear,1-sqrt,square,1-square}, default linear, plus tests/test_cooldown_shape.py). final_stacked.patch (all project patches, defaults unchanged) is needed to load every checkpoint of the ledger and was used for re-evaluation.",
+  "command": "COOLDOWN_SHAPE=1-sqrt GPU_ID=0 OUT_DIR=runs/aday_sqrt bash scripts/train.sh   (launched inside tmux)",
+  "seed": 1337,
+  "starting_condition": "random initialization (no checkpoint, no pretrained weights)",
+  "base_checkpoint_sha256": null,
+  "inherited_training_tokens": 0,
+  "parameters": {
+    "unique_total_during_training": 146496016,
+    "trainable": 146496016,
+    "active_per_token": 146496016,
+    "auxiliary": 0,
+    "deployed": 146496016
+  },
+  "data": {
+    "manifest": "baselines/3b/data_manifest.json and baselines/3b/data.sha256 (canonical); sha256sum -c on the training machine: 6/6 OK (four training streams, validation, tokenizer); prepared-data metadata in environment/data_metadata.json; data fingerprint 4a82930e7bf492ed1b3e01e7d20327c010858821fb4c4404cf19296fda34f16c",
+    "tokenizer_sha256": "78025606dd6a505cd74f4b187866bf5540ee83239131aa2f1ddefdfd2e104272",
+    "validation_sha256": "cd9b0e5cbf20e45922905d249a1dfe397d66abe886aa622d2632eaeb604e81a8",
+    "sources_and_revisions": [
+      {
+        "dataset": "openbmb/Ultra-FineWeb",
+        "revision": "02c85641e3d19a854be2e09139c25adaa9518063",
+        "split_or_config": "en"
+      },
+      {
+        "dataset": "openbmb/Ultra-FineWeb-L3",
+        "revision": "bc3b1ba986fcaef6871b9790a413b16267c2de0f",
+        "split_or_config": "Ultra-FineWeb-L3-en-QA-Synthetic"
+      },
+      {
+        "dataset": "openbmb/Ultra-FineWeb-L3",
+        "revision": "bc3b1ba986fcaef6871b9790a413b16267c2de0f",
+        "split_or_config": "Ultra-FineWeb-L3-en-Multi-Style-Synthetic"
+      }
+    ],
+    "mixture_by_token_count": {
+      "Ultra-FineWeb L2": 2399928320,
+      "Ultra-FineWeb-L3 English QA Synthetic": 299991040,
+      "Ultra-FineWeb-L3 English Multi-Style Synthetic": 299991040,
+      "phases": "0-1,499,955,200 tokens: 100% L2; to 2,099,937,280: 75/12.5/12.5 (L2/QA/style, chosen per microbatch); cooldown to 2,999,910,400: 50/25/25. Unchanged starter recipe."
+    },
+    "nonpadding_token_exposures": 2999910400,
+    "replayed_tokens": 0,
+    "auxiliary_prediction_events": 0,
+    "sft_unmasked_response_tokens": null
+  },
+  "training": {
+    "effective_batch_tokens": 163840,
+    "context_length": 2048,
+    "optimizer_and_schedule": "Muon (hidden 2D matrices, 87,736,320 params, peak LR 0.0008, momentum 0.95, weight decay 0.1) + AdamW (embeddings, PLE tables, norms, sinks: 58,759,696 params, peak LR 0.0006, betas (0.9, 0.95), no weight decay); grad clip 1.0. WSD: 62 warmup steps, constant LR to step 12,817 (2,099,937,280 tokens), then 1-sqrt decay to 0 over 5,493 steps. Sampled softmax (pr360 schedule) in the stable phase, full softmax during the cooldown. Microbatch 20 x accumulation 4 x 2048 tokens.",
+    "precision": "bf16 autocast; fp32 parameters and optimizer states",
+    "eval_grid_tokens": 40960000,
+    "all_attempts_gpu_hours": 139.04
+  },
+  "evaluation": {
+    "final_ce": 3.008515425026417,
+    "target_ce": 3.0082439556717873,
+    "target_reached": false,
+    "preceding_evaluation": null,
+    "qualifying_evaluation": null,
+    "actual_evaluation_token_positions": [
+      40960000,
+      81920000,
+      122880000,
+      163840000,
+      204800000,
+      245760000,
+      286720000,
+      327680000,
+      368640000,
+      409600000,
+      450560000,
+      491520000,
+      532480000,
+      573440000,
+      614400000,
+      655360000,
+      696320000,
+      737280000,
+      778240000,
+      819200000,
+      860160000,
+      901120000,
+      942080000,
+      983040000,
+      1024000000,
+      1064960000,
+      1105920000,
+      1146880000,
+      1187840000,
+      1228800000,
+      1269760000,
+      1310720000,
+      1351680000,
+      1392640000,
+      1433600000,
+      1474560000,
+      1515520000,
+      1556480000,
+      1597440000,
+      1638400000,
+      1679360000,
+      1720320000,
+      1761280000,
+      1802240000,
+      1843200000,
+      1884160000,
+      1925120000,
+      1966080000,
+      2007040000,
+      2048000000,
+      2088960000,
+      2129920000,
+      2170880000,
+      2211840000,
+      2252800000,
+      2293760000,
+      2334720000,
+      2375680000,
+      2416640000,
+      2457600000,
+      2498560000,
+      2539520000,
+      2580480000,
+      2621440000,
+      2662400000,
+      2703360000,
+      2744320000,
+      2785280000,
+      2826240000,
+      2867200000,
+      2908160000,
+      2949120000,
+      2990080000,
+      2999910400
+    ],
+    "checkpoint_sha256": "d32db529400cee138dc402f82e6b03252fd5e83c32574677ad3771ca9bc1af33",
+    "benchmark_outputs": [
+      {
+        "file": "eval_results/aday_sqrt/evaluation.json",
+        "command": "CUDA_VISIBLE_DEVICES=0 .venv/bin/python scripts/evaluate.py --checkpoint runs/aday_sqrt/final_l3_mix.pt --data-dir baselines/validation --batch-size 8 --out eval_results/aday_sqrt/evaluation.json",
+        "zero_shot": true,
+        "limit": null,
+        "truncated_requests": 0,
+        "dataset_revisions": {
+          "Rowan/hellaswag": "218ec52e09a7e7462a5400043bb9a69a41d06b76",
+          "baber/piqa": "142f6d7367fd9877f0fb3b5734ea6a545f54cdd1",
+          "allenai/ai2_arc": "210d026faf9955653af8916fad021475a3f00453"
+        },
+        "results": {
+          "hellaswag": {
+            "metric": "acc_norm",
+            "value": 0.32822146982672773,
+            "stderr": 0.004686062421158042,
+            "acc": 0.29336785500896234,
+            "acc_norm": 0.32822146982672773,
+            "examples": 10042
+          },
+          "piqa": {
+            "metric": "acc",
+            "value": 0.6360174102285092,
+            "stderr": 0.011225875703487065,
+            "acc": 0.6360174102285092,
+            "acc_norm": 0.6332970620239391,
+            "examples": 1838
+          },
+          "arc_easy": {
+            "metric": "acc",
+            "value": 0.5395622895622896,
+            "stderr": 0.01022761638628915,
+            "acc": 0.5395622895622896,
+            "acc_norm": 0.46675084175084175,
+            "examples": 2376
+          },
+          "arc_challenge": {
+            "metric": "acc_norm",
+            "value": 0.25170648464163825,
+            "stderr": 0.012682496334042911,
+            "acc": 0.2235494880546075,
+            "acc_norm": 0.25170648464163825,
+            "examples": 1172
+          }
+        }
+      }
+    ],
+    "task_specific_outputs": [
+      {
+        "file": "cooldown-shape-sqrt/aday_sqrt/validation.json",
+        "command": "CUDA_VISIBLE_DEVICES=0 python scripts/evaluate_loss.py --checkpoint runs/aday_sqrt/final_l3_mix.pt --data-dir baselines/validation --batch-size 20 --out runs/aday_sqrt/validation.json",
+        "description": "official full-vocabulary validation CE"
+      },
+      {
+        "file": "eval_results/aday_sqrt/per_sequence_loss.json",
+        "description": "CE of each of the 128 validation sequences; mean 3.008515451, recomputed CE 3.008515425026417 equals the reported CE (difference 0.0)"
+      },
+      {
+        "file": "eval_results/ANALYSIS.md",
+        "description": "paired bootstrap over the 128 sequences: sqrt-full - linear control -0.00155, 95% CI [-0.00255, -0.00053]; 1-sqrt - linear branches, mean over seeds 1337/1338 -0.00147, 95% CI [-0.00231, -0.00064]"
+      },
+      {
+        "file": "RUNS.md",
+        "description": "full run ledger: controls, ablations, other experiments, failed attempts, cost"
+      }
+    ],
+    "test_set_status": "No held-out test set has been released. All numbers are development-set results on the public frozen validation set and the public benchmark suites."
+  },
+  "timing": {
+    "definition": "Track A: no time-to-target claim. Wall clock of the single training process, from the start event to the completion event in metrics.jsonl, including compilation, periodic validation and checkpoint saving.",
+    "process_to_target_seconds": null,
+    "training_start_to_target_seconds": null,
+    "compile_cache_policy": "torch.compile mode=max-autotune-no-cudagraphs; default Inductor cache location, never cleared; a short scripts/debug.sh smoke run on the same instance preceded this run, so the cache may have been partially warm. No timing claim depends on this.",
+    "segments_and_interruptions": [
+      {
+        "start_utc": "2026-12-08T21:42:45Z",
+        "end_utc": "2026-12-09T08:15:13Z",
+        "seconds": 37948.3,
+        "steps": [
+          0,
+          18310
+        ],
+        "interruptions": 0
+      }
+    ],
+    "preprocessing_seconds": null,
+    "peak_allocated_gib": 19.25,
+    "peak_reserved_gib": null
+  },
+  "environment": {
+    "gpu_model_and_uuid": "NVIDIA GeForce RTX 3090 (UUID: GPU-8fc67da2-0e4f-1086-fa46-96424c1555ff)",
+    "gpu_power_clock_policy": "power limit 350 W (default = max), persistence mode enabled, compute mode default, no application clock settings; settings not changed by us (rented Vast.ai instance)",
+    "driver_cuda_pytorch": "driver 595.99.02 (CUDA 13.2 driver API); torch 2.8.0+cu128 (CUDA 12.8); Python 3.12.3",
+    "package_versions_file": "cooldown-shape-sqrt/aday_sqrt/environment.txt (pip freeze of the training environment); eval_results/eval_pip_freeze.txt (evaluation environment)",
+    "cpu_ram_storage": "AMD EPYC 7543 32-Core Processor, 128 logical CPUs visible; 377Gi RAM visible to the container; 60G overlay disk; Vast.ai instance 64827174",
+    "compile_and_thread_settings": "torch.compile(max-autotune-no-cudagraphs), FlashAttention-2 attention, Liger fused linear cross-entropy, no gradient checkpointing, single process on one GPU, default PyTorch thread settings"
+  },
+  "correctness_checks": [
+    "tests/test_cooldown_shape.py: 7/7 passed (hand-computed LR multipliers for all four shapes; default linear unchanged).",
+    "The patch defaults to linear: an unpatched run (ref-repro) and patched runs with default options use the same code path.",
+    "Training data: sha256sum -c baselines/3b/data.sha256 gave 6/6 OK (four training streams, validation, tokenizer).",
+    "Validation and tokenizer SHA-256 in validation.json equal the frozen references.",
+    "Exact budget: 18,310 steps x 163,840 = 2,999,910,400 predicted tokens in one uninterrupted run (status complete).",
+    "Checkpoint SHA-256 recorded at evaluation equals the submitted file; re-verified after transfer to the evaluation machine.",
+    "Independent re-evaluation on a fresh RTX 3090 instance reproduced the validation CE bit for bit (difference 0.0) for all eight cooldown checkpoints.",
+    "Per-sequence CE: the mean of the 128 values equals the official CE up to summation order (difference 2.6e-08).",
+    "Paired design: every cooldown branch resumed from a byte-identical stage-1 checkpoint (SHA-256 recorded in branch_source.txt and matched to the local file).",
+    "Branching does not bias the result: the 1-sqrt branch (s1337-1sqrt) and this continuous run differ by 0.00007 CE.",
+    "Benchmarks: full suites without --limit (15,428 examples), 0 truncated requests, pinned dataset revisions and harness commit."
+  ],
+  "limitations": [
+    "Target not reached in absolute terms: final CE 3.008515 is +0.00027 above the supplied control. An unchanged reproduction of the starter code on our hardware landed at 3.01133 (+0.0031), so cross-machine numerical differences are larger than the effect; the claim rests on matched controls on the same machine.",
+    "Small effect: 1-sqrt minus linear is -0.00148 (seed 1337) and -0.00146 (seed 1338), about 0.15% in perplexity.",
+    "Only two seeds; seed 1338 is an additional replication, not the protocol seed, and its absolute CE is not compared with the target.",
+    "Bootstrap intervals cover only the finite validation sample (128 sequences); training randomness is covered only by the two seeds.",
+    "No benchmark difference is resolvable: all benchmark differences between cooldown shapes are within about one to two standard errors.",
+    "Development-set results: the public validation set guided decisions; no held-out test set exists yet.",
+    "Tested at one model size, one budget and one cooldown fraction (30% of steps); learning rates were not re-tuned for the new shape.",
+    "Software differences from the supplied baseline environment: numpy 2.5.5 (baseline 2.5.3) and tokenizers 0.23.3 (baseline 0.23.2); torch 2.8.0+cu128, flash-attn 2.8.3.post1, liger-kernel 0.8.4 and Python 3.12.3 are identical.",
+    "Peak reserved GPU memory was not logged; only peak allocated memory is reported.",
+    "Other ideas explored in the same project (SwiGLU FFN, local attention window) are not part of this claim; see RUNS.md (the window-512 gain did not replicate across seeds)."
+  ]
+}

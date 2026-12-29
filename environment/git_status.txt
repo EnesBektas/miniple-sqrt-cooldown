@@ -1,0 +1,20 @@
+ M model.py
+ M scripts/train.sh
+ A tests/test_cooldown_shape.py
+ A tests/test_local_window.py
+ A tests/test_mlp_type.py
+ M train.py
+?? aday_sqrt_loglar.tar.gz
+?? cooldown_dallar2_loglar.tar.gz
+?? cooldown_dallar_loglar.tar.gz
+?? cooldown_shape.patch
+?? ffn_loglar.tar.gz
+?? local_window.patch
+?? pencere128_loglar.tar.gz
+?? pencere_loglar.tar.gz
+?? seed.patch
+?? swiglu.patch
+?? teslim_paketi.tar.gz
+?? teslim_paketi/
+?? tohum1338_dallar_loglar.tar.gz
+?? tohum1338_loglar.tar.gz

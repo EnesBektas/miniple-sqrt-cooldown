@@ -1,0 +1,15 @@
+{
+  "checkpoint": "runs/tohum1338_256/final_l3_mix.pt",
+  "official_style_loss": 3.006888672709465,
+  "mean_of_sequences": 3.0068885888904333,
+  "reference_loss": 3.006888672709465,
+  "reference_diff": 0.0,
+  "checks": {
+    "n_sequences_ok": true,
+    "mean_matches_official_style": true,
+    "matches_reference_validation": true,
+    "reference_batch_size_same": true,
+    "reference_checkpoint_sha_same": true
+  },
+  "all_checks_passed": true
+}

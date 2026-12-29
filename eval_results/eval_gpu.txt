@@ -1,0 +1,1 @@
+GPU 0: NVIDIA GeForce RTX 3090 (UUID: GPU-d87e9092-a958-dca8-8eee-309df6f0d1f9)

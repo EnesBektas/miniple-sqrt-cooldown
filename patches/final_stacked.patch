@@ -1,0 +1,509 @@
+diff --git a/model.py b/model.py
+index d736a81..7d2ede0 100644
+--- a/model.py
++++ b/model.py
+@@ -24,6 +24,13 @@ except Exception:
+     _LIGER_AVAILABLE = False
+ 
+ 
++# Feed-forward variants. relu2 is the starter MLP and stays the default.
++#   relu2  : fc2(relu(fc1 x)^2)                       2 matrices, d_ff 3072
++#   swiglu : fc2(silu(fc_gate x) * fc1 x)             3 matrices, d_ff 2048 matches parameters
++#   silu   : fc2(silu(fc1 x))  (ungated ablation)     2 matrices, d_ff 3072
++MLP_TYPES = ("relu2", "swiglu", "silu")
++
++
+ @dataclass
+ class MiniPLEConfig:
+     """Configuration for the 146.5M MiniPLE model with learned attention sinks."""
+@@ -35,6 +42,7 @@ class MiniPLEConfig:
+     n_layers: int = 18
+     d_model: int = 640
+     d_ff: int = 3_072
++    mlp_type: str = "relu2"
+ 
+     n_heads: int = 8
+     n_kv_heads: int = 2
+@@ -98,6 +106,8 @@ class MiniPLEConfig:
+             raise ValueError("attn_backend must be one of: auto, flash, sdpa")
+         if self.loss_backend not in {"auto", "torch", "liger", "chunked"}:
+             raise ValueError("loss_backend must be one of: auto, torch, liger, chunked")
++        if self.mlp_type not in MLP_TYPES:
++            raise ValueError(f"mlp_type must be one of: {', '.join(MLP_TYPES)}")
+ 
+ 
+ class RotaryEmbedding(nn.Module):
+@@ -223,15 +233,30 @@ class GQAAttention(nn.Module):
+ 
+ 
+ class ReLU2MLP(nn.Module):
++    """Feed-forward block; cfg.mlp_type selects the variant (see MLP_TYPES).
++
++    The relu2 path, parameter names and initialisation order are those of the starter.
++    swiglu adds one gate matrix, `fc_gate`, registered after the starter's layers.
++    """
++
+     def __init__(self, cfg: MiniPLEConfig):
+         super().__init__()
++        self.mlp_type = cfg.mlp_type
+         self.norm = nn.RMSNorm(cfg.d_model, eps=cfg.rms_eps)
+         self.fc1 = nn.Linear(cfg.d_model, cfg.d_ff, bias=False)
+         self.fc2 = nn.Linear(cfg.d_ff, cfg.d_model, bias=False)
++        if self.mlp_type == "swiglu":
++            self.fc_gate = nn.Linear(cfg.d_model, cfg.d_ff, bias=False)
+ 
+     def forward(self, x: torch.Tensor) -> torch.Tensor:
+-        h = self.fc1(self.norm(x))
+-        h = F.relu(h).square()
++        x = self.norm(x)
++        h = self.fc1(x)
++        if self.mlp_type == "swiglu":
++            h = F.silu(self.fc_gate(x)) * h
++        elif self.mlp_type == "silu":
++            h = F.silu(h)
++        else:
++            h = F.relu(h).square()
+         return self.fc2(h)
+ 
+ 
+diff --git a/scripts/train.sh b/scripts/train.sh
+index f0a215a..1f9fd6b 100644
+--- a/scripts/train.sh
++++ b/scripts/train.sh
+@@ -10,6 +10,9 @@ stage1_tokens="${STAGE1_TOKENS:-2100000000}"
+ decay_tokens="${DECAY_TOKENS:-900000000}"
+ mix_start_tokens="${MIX_START_TOKENS:-1500000000}"
+ warmup_tokens="${WARMUP_TOKENS:-10000000}"
++cooldown_shape="${COOLDOWN_SHAPE:-linear}"
++mlp_type="${MLP_TYPE:-relu2}"
++local_window="${LOCAL_WINDOW:-256}"
+ export OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"
+ export TORCHINDUCTOR_COMPILE_THREADS="${TORCHINDUCTOR_COMPILE_THREADS:-4}"
+ export PYTHONUNBUFFERED=1
+@@ -64,9 +67,10 @@ printf '%s\n' training >"$out_dir/status"
+   --mix-start-tokens "$mix_start_tokens" \
+   --micro-batch 20 --grad-accum 4 --seq-len 2048 \
+   --lr 6e-4 --muon-lr 8e-4 --warmup-tokens "$warmup_tokens" \
++  --cooldown-shape "$cooldown_shape" --mlp-type "$mlp_type" --local-window "$local_window" \
+   --attn flash --loss-backend liger --dtype bf16 \
+   --sampled-softmax pr360 --full-softmax-at-decay \
+   --compile --compile-mode max-autotune-no-cudagraphs \
+-  --log-interval 10 --eval-interval 250 --eval-sequences 128 --save-interval 1000 --seed 1337 \
++  --log-interval 10 --eval-interval 250 --eval-sequences 128 --save-interval 1000 --seed "${SEED:-1337}" \
+   "$@" 2>&1 | tee -a "$out_dir/train.log"
+ printf '%s\n' complete >"$out_dir/status"
+diff --git a/tests/test_cooldown_shape.py b/tests/test_cooldown_shape.py
+new file mode 100644
+index 0000000..00a6d96
+--- /dev/null
++++ b/tests/test_cooldown_shape.py
+@@ -0,0 +1,78 @@
++"""CPU checks for the --cooldown-shape option of train.wsd_lr.
++
++Expected values are worked out by hand, not by re-running the formula:
++  x = 0.25 -> linear 0.75, 1-sqrt 0.5, square 0.5625, 1-square 0.9375
++  x = 0.50 -> linear 0.5,  1-sqrt 1 - 1/sqrt(2), square 0.25, 1-square 0.75
++"""
++from pathlib import Path
++import sys
++import unittest
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT))
++from train import COOLDOWN_SHAPES, wsd_lr  # noqa: E402
++
++# The real 3B schedule printed by train.py.
++TOTAL, STAGE1, WARMUP = 18_310, 12_817, 62
++DECAY = TOTAL - STAGE1  # 5,493 steps; frac = index / 5,492
++MID = STAGE1 + 2_746  # frac = 2,746 / 5,492 = 0.5 exactly
++
++
++def starter_wsd_lr(step, total_steps, stage1_steps, base_lr, warmup_steps):
++    """Verbatim copy of the starter's schedule, kept as the regression reference."""
++    warmup_steps = max(1, int(warmup_steps))
++    if step < warmup_steps:
++        return base_lr * (step + 1) / warmup_steps
++    if step < stage1_steps:
++        return base_lr
++    decay_steps = max(1, total_steps - stage1_steps)
++    decay_index = step - stage1_steps
++    if decay_steps == 1:
++        return 0.0
++    frac = min(1.0, decay_index / (decay_steps - 1))
++    return base_lr * (1.0 - frac)
++
++
++class CooldownShapeTest(unittest.TestCase):
++    def test_default_and_linear_match_starter_exactly(self):
++        for step in (0, 30, 61, 62, 5_000, STAGE1 - 1, STAGE1, MID, TOTAL - 1):
++            expected = starter_wsd_lr(step, TOTAL, STAGE1, 1.0, WARMUP)
++            self.assertEqual(wsd_lr(step, TOTAL, STAGE1, 1.0, WARMUP), expected)
++            self.assertEqual(wsd_lr(step, TOTAL, STAGE1, 1.0, WARMUP, shape="linear"), expected)
++
++    def test_hand_computed_quarter_point(self):
++        # Small schedule with 5 decay steps: step 11 is decay index 1 -> x = 1/4.
++        expected = {"linear": 0.75, "1-sqrt": 0.5, "square": 0.5625, "1-square": 0.9375}
++        for shape, value in expected.items():
++            self.assertAlmostEqual(wsd_lr(11, 15, 10, 1.0, 2, shape=shape), value, places=12)
++
++    def test_hand_computed_midpoint_of_real_schedule(self):
++        expected = {"linear": 0.5, "1-sqrt": 1 - 0.5 ** 0.5, "square": 0.25, "1-square": 0.75}
++        for shape, value in expected.items():
++            self.assertAlmostEqual(wsd_lr(MID, TOTAL, STAGE1, 1.0, WARMUP, shape=shape), value, places=12)
++
++    def test_cooldown_starts_at_one_and_ends_at_zero(self):
++        for shape in COOLDOWN_SHAPES:
++            self.assertEqual(wsd_lr(STAGE1, TOTAL, STAGE1, 1.0, WARMUP, shape=shape), 1.0)
++            self.assertEqual(wsd_lr(TOTAL - 1, TOTAL, STAGE1, 1.0, WARMUP, shape=shape), 0.0)
++
++    def test_cooldown_never_increases(self):
++        for shape in COOLDOWN_SHAPES:
++            values = [wsd_lr(s, TOTAL, STAGE1, 1.0, WARMUP, shape=shape) for s in range(STAGE1, TOTAL)]
++            self.assertEqual(len(values), DECAY)
++            for earlier, later in zip(values, values[1:]):
++                self.assertLessEqual(later, earlier)
++
++    def test_warmup_and_stable_identical_for_every_shape(self):
++        for step in list(range(0, 70)) + [1_000, 9_155, STAGE1 - 1]:
++            reference = wsd_lr(step, TOTAL, STAGE1, 1.0, WARMUP, shape="linear")
++            for shape in COOLDOWN_SHAPES:
++                self.assertEqual(wsd_lr(step, TOTAL, STAGE1, 1.0, WARMUP, shape=shape), reference)
++
++    def test_unknown_shape_is_rejected(self):
++        with self.assertRaises(ValueError):
++            wsd_lr(MID, TOTAL, STAGE1, 1.0, WARMUP, shape="cosine")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_local_window.py b/tests/test_local_window.py
+new file mode 100644
+index 0000000..d41b8f7
+--- /dev/null
++++ b/tests/test_local_window.py
+@@ -0,0 +1,73 @@
++"""CPU checks for the --local-window option.
++
++A local layer at position i attends to positions j with i - j < window (itself included),
++on the FlashAttention path (window_size=(window - 1, 0)) and on the SDPA fallback mask.
++Worked by hand for position 4: a change at position 1 is 3 tokens back, so it is
++visible only when window > 3.
++"""
++from pathlib import Path
++import sys
++import unittest
++
++import torch
++from torch import nn
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT))
++import train  # noqa: E402
++from model import MiniPLE, MiniPLEConfig  # noqa: E402
++
++REFERENCE_PARAMETERS = 146_496_016  # starter model, docs/BASELINE.md
++
++
++def tiny_local_model(window):
++    torch.manual_seed(0)
++    model = MiniPLE(MiniPLEConfig(
++        vocab_size=32, max_seq_len=8, n_layers=1, d_model=8, d_ff=16,
++        n_heads=2, n_kv_heads=1, head_dim=4, local_window=window,
++        attention_pattern="L", ple_dim=4, attn_backend="sdpa", loss_backend="chunked"))
++    # The starter zero-initialises out_proj, which would hide attention entirely.
++    with torch.no_grad():
++        for block in model.blocks:
++            nn.init.normal_(block.attn.out_proj.weight, std=0.5)
++    return model.eval()
++
++
++class LocalWindowTest(unittest.TestCase):
++    def test_default_window_is_the_starter_value(self):
++        self.assertEqual(MiniPLEConfig().local_window, 256)
++        saved = sys.argv
++        try:
++            sys.argv = ["train.py", "--data-dir", "unused"]
++            self.assertEqual(train.parse_args().local_window, 256)
++        finally:
++            sys.argv = saved
++
++    def test_parameter_count_does_not_depend_on_the_window(self):
++        for window in (128, 256, 512):
++            model = MiniPLE(MiniPLEConfig(local_window=window))
++            self.assertEqual(model.num_parameters(), REFERENCE_PARAMETERS, window)
++
++    def test_sdpa_mask_is_the_hand_written_band(self):
++        expected = torch.tensor([
++            [1, 0, 0, 0],
++            [1, 1, 0, 0],
++            [0, 1, 1, 0],
++            [0, 0, 1, 1],
++        ], dtype=torch.bool)
++        self.assertTrue(torch.equal(tiny_local_model(2).local_mask[:4, :4], expected))
++
++    def test_tokens_outside_the_window_do_not_reach_a_local_layer(self):
++        base = torch.tensor([[1, 2, 3, 4, 5, 6]])
++        changed = base.clone()
++        changed[0, 1] = 7
++        for window, visible in ((2, False), (3, False), (4, True), (5, True)):
++            model = tiny_local_model(window)
++            with torch.no_grad():
++                a = model(base)["logits"][0, 4]
++                b = model(changed)["logits"][0, 4]
++            self.assertEqual(not torch.allclose(a, b), visible, f"window={window}")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_mlp_type.py b/tests/test_mlp_type.py
+new file mode 100644
+index 0000000..50c9eb6
+--- /dev/null
++++ b/tests/test_mlp_type.py
+@@ -0,0 +1,109 @@
++"""CPU checks for the --mlp-type option (relu2 starter MLP, swiglu, silu ablation).
++
++Hand-computed reference values (x = [1, 1] has RMS 1, so RMSNorm leaves it ~unchanged):
++  sigmoid(1) = e / (1 + e) = 0.731059, sigmoid(2) = 0.880797
++  relu2  : fc1 x = [1, -1] -> relu^2 -> [1, 0]
++  silu   : silu([1, -1]) = [0.731059, -0.268941]
++  swiglu : gate = [2, 1] -> silu = [1.761594, 0.731059]; times fc1 x = [1, -1]
++           -> [1.761594, -0.731059]
++"""
++from dataclasses import asdict
++from pathlib import Path
++import sys
++import unittest
++
++import torch
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT))
++from model import MLP_TYPES, MiniPLE, MiniPLEConfig, ReLU2MLP  # noqa: E402
++from muon import MuonAdamW  # noqa: E402
++from train import resolve_d_ff  # noqa: E402
++
++REFERENCE_PARAMETERS = 146_496_016  # starter model, docs/BASELINE.md
++
++
++def tiny_cfg(**overrides):
++    values = dict(
++        vocab_size=32, max_seq_len=8, n_layers=2, d_model=8, d_ff=16,
++        n_heads=2, n_kv_heads=1, head_dim=4, local_window=4,
++        attention_pattern="GL", ple_dim=4, attn_backend="sdpa", loss_backend="chunked",
++    )
++    values.update(overrides)
++    return MiniPLEConfig(**values)
++
++
++class MLPTypeTest(unittest.TestCase):
++    def test_full_size_parameter_counts_match_the_starter(self):
++        for mlp_type in MLP_TYPES:
++            cfg = MiniPLEConfig(mlp_type=mlp_type, d_ff=resolve_d_ff(mlp_type, None))
++            self.assertEqual(MiniPLE(cfg).num_parameters(), REFERENCE_PARAMETERS, mlp_type)
++
++    def test_width_rule(self):
++        self.assertEqual(resolve_d_ff("relu2", None), 3_072)
++        self.assertEqual(resolve_d_ff("silu", None), 3_072)
++        self.assertEqual(resolve_d_ff("swiglu", None), 2_048)
++        self.assertEqual(resolve_d_ff("swiglu", 1_024), 1_024)
++
++    def test_default_keeps_the_starter_parameters_and_initialisation(self):
++        torch.manual_seed(0)
++        default = MiniPLE(tiny_cfg())
++        torch.manual_seed(0)
++        explicit = MiniPLE(tiny_cfg(mlp_type="relu2"))
++        mlp_keys = sorted(k for k in default.state_dict() if ".mlp." in k)
++        expected = sorted(f"blocks.{i}.mlp.{name}.weight"
++                          for i in range(2) for name in ("norm", "fc1", "fc2"))
++        self.assertEqual(mlp_keys, expected)
++        for (name, a), (_, b) in zip(default.state_dict().items(), explicit.state_dict().items()):
++            self.assertTrue(torch.equal(a, b), name)
++
++    def test_hand_computed_outputs(self):
++        expected = {
++            "relu2": [1.0, 0.0],
++            "silu": [0.731059, -0.268941],
++            "swiglu": [1.761594, -0.731059],
++        }
++        for mlp_type, values in expected.items():
++            mlp = ReLU2MLP(MiniPLEConfig(d_model=2, d_ff=2, mlp_type=mlp_type))
++            with torch.no_grad():
++                mlp.norm.weight.fill_(1.0)
++                mlp.fc1.weight.copy_(torch.tensor([[1.0, 0.0], [0.0, -1.0]]))
++                mlp.fc2.weight.copy_(torch.eye(2))
++                if mlp_type == "swiglu":
++                    mlp.fc_gate.weight.copy_(torch.tensor([[2.0, 0.0], [0.0, 1.0]]))
++                out = mlp(torch.tensor([[1.0, 1.0]]))[0].tolist()
++            for got, want in zip(out, values):
++                self.assertAlmostEqual(got, want, places=4, msg=mlp_type)
++
++    def test_swiglu_gate_is_a_muon_matrix(self):
++        model = MiniPLE(tiny_cfg(mlp_type="swiglu"))
++        optimizer = MuonAdamW(model, lr=6e-4, muon_lr=8e-4, weight_decay=0.1, betas=(0.9, 0.95))
++        muon_names = optimizer.param_groups[0]["param_names"]
++        gates = [name for name in muon_names if name.endswith(".mlp.fc_gate.weight")]
++        self.assertEqual(len(gates), 2)
++
++    def test_forward_and_backward_for_every_type(self):
++        for mlp_type in MLP_TYPES:
++            torch.manual_seed(0)
++            model = MiniPLE(tiny_cfg(mlp_type=mlp_type))
++            x = torch.randint(0, 32, (2, 8))
++            y = torch.randint(0, 32, (2, 8))
++            loss = model(x, y)
++            self.assertTrue(torch.isfinite(loss), mlp_type)
++            loss.backward()
++            for name, p in model.named_parameters():
++                if ".mlp." in name:
++                    self.assertIsNotNone(p.grad, f"{mlp_type}: {name}")
++
++    def test_old_checkpoint_config_loads_as_relu2(self):
++        old = asdict(MiniPLEConfig())
++        old.pop("mlp_type")
++        self.assertEqual(MiniPLEConfig.from_checkpoint(old).mlp_type, "relu2")
++
++    def test_unknown_mlp_type_is_rejected(self):
++        with self.assertRaises(ValueError):
++            MiniPLEConfig(mlp_type="gelu").validate()
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/train.py b/train.py
+index 25751f6..f52094b 100644
+--- a/train.py
++++ b/train.py
+@@ -16,7 +16,7 @@ import numpy as np
+ import torch
+ import torch.nn as nn
+ 
+-from model import MiniPLE, MiniPLEConfig
++from model import MLP_TYPES, MiniPLE, MiniPLEConfig
+ from muon import MuonAdamW
+ from sampled_softmax import CandidateBuilder, pr360_candidate_count, schedule_transitions
+ from data_progress import read_progress, wait_for_tokens
+@@ -141,6 +141,22 @@ class DecayMixtureLoader:
+                 self.loaders[name].load_state_dict(loader_state)
+ 
+ 
++# Cooldown shapes for the final LR decay; x = completed fraction of the cooldown (0 -> 1).
++#   linear   : 1 - x        (starter default, unchanged)
++#   1-sqrt   : 1 - sqrt(x)  (drops fast early, then slowly)
++#   square   : (1 - x)^2    (drops fast early, then slowly; same mean LR as 1-sqrt)
++#   1-square : 1 - x^2      (stays high, then drops fast at the end)
++COOLDOWN_SHAPES = ("linear", "1-sqrt", "square", "1-square")
++
++
++def resolve_d_ff(mlp_type: str, d_ff: int | None) -> int:
++    """FFN width. By default SwiGLU uses 2048 so its three 640x2048 matrices hold exactly
++    as many parameters as the starter's two 640x3072 matrices."""
++    if d_ff is not None:
++        return d_ff
++    return 2_048 if mlp_type == "swiglu" else 3_072
++
++
+ def parse_args():
+     p = argparse.ArgumentParser(
+         description="Train MiniPLE PLE64 (146.5M with learned sinks) with Ultra-FineWeb L2 -> L3 decay curriculum"
+@@ -152,6 +168,14 @@ def parse_args():
+ 
+     p.add_argument("--stage1-tokens", type=int, default=2_100_000_000)
+     p.add_argument("--decay-tokens", type=int, default=900_000_000)
++    p.add_argument("--cooldown-shape", choices=COOLDOWN_SHAPES, default="linear",
++                   help="Shape of the final LR cooldown; 'linear' reproduces the starter schedule exactly")
++    p.add_argument("--mlp-type", choices=MLP_TYPES, default="relu2",
++                   help="Feed-forward variant; 'relu2' is the starter MLP")
++    p.add_argument("--d-ff", type=int, default=None,
++                   help="FFN width (default: 3072, or 2048 for swiglu to match parameters)")
++    p.add_argument("--local-window", type=int, default=256,
++                   help="Tokens each local (RoPE) layer attends to, including itself; 256 is the starter")
+     p.add_argument("--mix-start-tokens", type=int, default=1_500_000_000,
+                    help="Switch from L2-only to the 75/12.5/12.5 mixture after this many tokens")
+     p.add_argument("--micro-batch", type=int, default=20)
+@@ -272,8 +296,9 @@ def wsd_lr(
+     stage1_steps: int,
+     base_lr: float,
+     warmup_steps: int,
++    shape: str = "linear",
+ ) -> float:
+-    """Warmup -> Stable -> linear Decay to zero."""
++    """Warmup -> Stable -> Decay to zero; `shape` selects the decay curve (see COOLDOWN_SHAPES)."""
+     warmup_steps = max(1, int(warmup_steps))
+ 
+     if step < warmup_steps:
+@@ -288,7 +313,15 @@ def wsd_lr(
+     if decay_steps == 1:
+         return 0.0
+     frac = min(1.0, decay_index / (decay_steps - 1))
+-    return base_lr * (1.0 - frac)
++    if shape == "linear":
++        return base_lr * (1.0 - frac)
++    if shape == "1-sqrt":
++        return base_lr * (1.0 - math.sqrt(frac))
++    if shape == "square":
++        return base_lr * (1.0 - frac) ** 2
++    if shape == "1-square":
++        return base_lr * (1.0 - frac * frac)
++    raise ValueError(f"Unknown cooldown shape {shape!r}; expected one of {COOLDOWN_SHAPES}")
+ 
+ 
+ def save_checkpoint(
+@@ -509,8 +542,24 @@ def main():
+         cfg = MiniPLEConfig.from_checkpoint(ckpt["model_config"])
+         if cfg.vocab_size != vocab_size or cfg.max_seq_len != args.seq_len:
+             raise ValueError("Resume vocabulary/context mismatch; keep data and --seq-len unchanged")
++        if cfg.mlp_type != args.mlp_type or (args.d_ff is not None and cfg.d_ff != args.d_ff):
++            raise ValueError(
++                f"Resume MLP mismatch: checkpoint uses mlp_type={cfg.mlp_type}, d_ff={cfg.d_ff}; "
++                "launch with the same --mlp-type/--d-ff (MLP_TYPE in scripts/train.sh)"
++            )
++        if cfg.local_window != args.local_window:
++            raise ValueError(
++                f"Resume window mismatch: checkpoint uses local_window={cfg.local_window}; "
++                "launch with the same --local-window (LOCAL_WINDOW in scripts/train.sh)"
++            )
+     else:
+-        cfg = MiniPLEConfig(vocab_size=vocab_size, max_seq_len=args.seq_len)
++        cfg = MiniPLEConfig(
++            vocab_size=vocab_size,
++            max_seq_len=args.seq_len,
++            mlp_type=args.mlp_type,
++            d_ff=resolve_d_ff(args.mlp_type, args.d_ff),
++            local_window=args.local_window,
++        )
+     cfg.attn_backend = args.attn
+     cfg.loss_backend = args.loss_backend
+     cfg.gradient_checkpointing = args.grad_checkpointing
+@@ -521,6 +570,7 @@ def main():
+         f"trainable parameters: {raw_model.num_parameters():,} "
+         f"({raw_model.num_parameters()/1e6:.3f}M)"
+     )
++    print(f"mlp: {cfg.mlp_type} (d_ff={cfg.d_ff})")
+     print(f"position encoding: local=RoPE; global={'NoPE' if cfg.global_nope else 'RoPE'}")
+     print(f"attention layout: {cfg.attention_pattern}")
+     print(f"attention windows: local={cfg.local_window}; global/context={cfg.max_seq_len}")
+@@ -625,6 +675,7 @@ def main():
+         "tokens_per_step": tokens_per_step,
+         "stage1_steps": stage1_steps,
+         "decay_steps": decay_steps,
++        "cooldown_shape": args.cooldown_shape,
+         "mix_start_steps": mix_start_steps,
+         "mix_start_scheduled_tokens": mix_start_scheduled_tokens,
+         "total_steps": total_steps,
+@@ -657,6 +708,7 @@ def main():
+         f"requested {decay_tokens:,})"
+     )
+     print(f"total:   {total_steps:,} steps ({total_scheduled_tokens:,} predicted tokens)")
++    print(f"cooldown shape: {args.cooldown_shape}")
+     print(
+         f"warmup:  {warmup_steps:,} steps ({warmup_scheduled_tokens:,} predicted tokens; "
+         f"requested {args.warmup_tokens:,}) -> peak LR {args.lr:.2e}"
+@@ -795,6 +847,7 @@ def main():
+             stage1_steps,
+             1.0,
+             warmup_steps,
++            shape=args.cooldown_shape,
+         )
+         lr = args.lr * lr_factor
+         for group in optimizer.param_groups:

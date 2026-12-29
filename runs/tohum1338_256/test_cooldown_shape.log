@@ -1,0 +1,12 @@
+test_cooldown_never_increases (test_cooldown_shape.CooldownShapeTest.test_cooldown_never_increases) ... ok
+test_cooldown_starts_at_one_and_ends_at_zero (test_cooldown_shape.CooldownShapeTest.test_cooldown_starts_at_one_and_ends_at_zero) ... ok
+test_default_and_linear_match_starter_exactly (test_cooldown_shape.CooldownShapeTest.test_default_and_linear_match_starter_exactly) ... ok
+test_hand_computed_midpoint_of_real_schedule (test_cooldown_shape.CooldownShapeTest.test_hand_computed_midpoint_of_real_schedule) ... ok
+test_hand_computed_quarter_point (test_cooldown_shape.CooldownShapeTest.test_hand_computed_quarter_point) ... ok
+test_unknown_shape_is_rejected (test_cooldown_shape.CooldownShapeTest.test_unknown_shape_is_rejected) ... ok
+test_warmup_and_stable_identical_for_every_shape (test_cooldown_shape.CooldownShapeTest.test_warmup_and_stable_identical_for_every_shape) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.016s
+
+OK
