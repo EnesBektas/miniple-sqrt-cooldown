@@ -34,7 +34,7 @@ Within each seed, all cooldown shapes branch from the same checkpoint at step 12
 | Run | `runs/aday_sqrt` (run ID `sqrt-full`) |
 | File | `final_l3_mix.pt` (1.41 GB) |
 | SHA-256 | `d32db529400cee138dc402f82e6b03252fd5e83c32574677ad3771ca9bc1af33` |
-| Download | GitHub Release `v1.0`: https://github.com/<GITHUB_USER>/<REPO>/releases/download/v1.0/final_l3_mix.pt |
+| Download | GitHub Release `v1.0`: https://github.com/EnesBektas/miniple-sqrt-cooldown/releases/download/v1.0/final_l3_mix.pt |
 
 Checkpoints are not stored in Git (see `.gitignore`).
 
